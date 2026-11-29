@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>It's Time - 定时播放 不被忽略 | macOS 原生极简定时助手</title>
   <meta name="description" content="专为打破久坐打造的 macOS 定时助手。定时播放，不被忽略。">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="It's Time — 定时播放，不被忽略">
+  <meta property="og:description" content="专为打破久坐打造的 macOS 原生极简定时助手。支持自然语言创建、完整音频淡入播放、锁屏休眠智能跳过与菜单栏全天时间轴。">
+  <meta property="og:image" content="assets/screenshots/hero-preview.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="It's Time — 定时播放，不被忽略">
+  <meta name="twitter:description" content="专为打破久坐打造的 macOS 原生极简定时助手。全本地运行，基于 MIT 协议开源。">
+  <meta name="twitter:image" content="assets/screenshots/hero-preview.jpg">
   <link rel="icon" type="image/png" href="assets/icon-transparent.png">
   <style>
     :root {
@@ -240,6 +248,10 @@
       padding-left: 2px;
     }
 
+    html[lang="en"] .ticker-target-slot {
+      width: 224px;
+    }
+
     /* 绝对固定宽度的下划线 */
     .ticker-underline-fixed {
       position: absolute;
@@ -258,6 +270,7 @@
       gap: 7px;
       color: var(--text-main);
       font-weight: 600;
+      white-space: nowrap;
       transition: opacity 0.2s ease, transform 0.2s ease;
     }
 
@@ -782,6 +795,122 @@
       line-height: 1.6;
     }
 
+    /* 顶部语言切换按钮 */
+    .lang-switch {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 980px;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      background: transparent;
+      color: var(--text-sub);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .lang-switch:hover {
+      border-color: rgba(0, 0, 0, 0.18);
+      color: var(--text-main);
+      background: rgba(0, 0, 0, 0.04);
+    }
+
+    /* 温和差异化对比区 */
+    .comparison {
+      padding: 20px 0 96px;
+    }
+
+    .comparison-header {
+      margin-bottom: 28px;
+    }
+
+    .comparison-title {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      color: var(--text-main);
+      margin-bottom: 8px;
+    }
+
+    .comparison-lead {
+      font-size: 14px;
+      color: var(--text-sub);
+      line-height: 1.6;
+      max-width: 620px;
+    }
+
+    .comparison-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    .comparison-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px 24px;
+    }
+
+    .comparison-card.is-ours {
+      background: #ffffff;
+      border-color: rgba(0, 0, 0, 0.12);
+    }
+
+    .comparison-card-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-main);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .comparison-tag {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-sub);
+    }
+
+    .comparison-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .comparison-list li {
+      font-size: 13.5px;
+      color: var(--text-sub);
+      line-height: 1.55;
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .comparison-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    .comparison-card.is-ours .comparison-list li {
+      color: var(--text-main);
+    }
+
+    .comparison-card.is-ours .comparison-list li::before {
+      background: var(--text-main);
+    }
+
     /* 极简页脚 */
     footer {
       border-top: 1px solid var(--border);
@@ -813,7 +942,8 @@
     }
 
     @media (max-width: 768px) {
-      .features-grid {
+      .features-grid,
+      .comparison-grid {
         grid-template-columns: 1fr;
       }
       .hero {
@@ -824,6 +954,9 @@
       }
       .ticker-target-slot {
         width: 145px;
+      }
+      html[lang="en"] .ticker-target-slot {
+        width: 178px;
       }
     }
 
@@ -846,6 +979,7 @@
         <span>It's Time</span>
       </a>
       <div class="nav-actions">
+        <button type="button" class="lang-switch" id="langSwitchBtn" aria-label="Switch language">EN</button>
         <!-- 优雅微边框 GitHub Star 胶囊徽章 -->
         <a href="https://github.com/simpfly/its-time-mac" target="_blank" class="nav-github-badge">
           <svg class="gh-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -855,7 +989,7 @@
           <span class="gh-divider"></span>
           <span class="gh-count" id="navStarCount">0</span>
         </a>
-        <a href="https://github.com/simpfly/its-time-mac/releases" class="btn-nav">免费下载</a>
+        <a href="https://github.com/simpfly/its-time-mac/releases" id="navDownloadBtn" class="btn-nav" data-i18n="navDownload">免费下载</a>
       </div>
     </div>
   </header>
@@ -864,7 +998,7 @@
     <!-- Hero 核心展示 -->
     <section class="hero container">
       <!-- 主标题：无标点 -->
-      <h1 class="hero-title">
+      <h1 class="hero-title" data-i18n="heroTitle">
         定时播放 不被忽略
       </h1>
 
@@ -886,11 +1020,11 @@
       </div>
 
       <div class="hero-actions">
-        <a href="https://github.com/simpfly/its-time-mac/releases" class="btn-primary">
+        <a href="https://github.com/simpfly/its-time-mac/releases" id="heroDownloadBtn" class="btn-primary">
           下载 macOS 版
         </a>
         <!-- 纯粹干净的次级按钮 -->
-        <a href="https://github.com/simpfly/its-time-mac" target="_blank" class="btn-secondary">
+        <a href="https://github.com/simpfly/its-time-mac" target="_blank" class="btn-secondary" data-i18n="heroSource">
           查看源码
         </a>
       </div>
@@ -910,7 +1044,7 @@
             <div class="ui-task-row" id="uiTaskRow">
               <div class="ui-task-header">
                 <div class="ui-task-title-group">
-                  <span class="ui-task-name">做眼保健操</span>
+                  <span class="ui-task-name" data-i18n="card1TaskName">做眼保健操</span>
                   <span class="ui-badge-pill" id="uiTaskBadge">
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
                     <span id="uiTaskBadgeText">循环 下次 15:27</span>
@@ -922,11 +1056,11 @@
               </div>
               <div class="ui-task-sub-row">
                 <div class="ui-task-meta">
-                  <span>45分钟</span>
+                  <span data-i18n="card1Duration">45分钟</span>
                   <span>·</span>
                   <span class="ui-audio-tag">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-                    眼保健操.mp3
+                    <span data-i18n="card1AudioName">眼保健操.mp3</span>
                   </span>
                 </div>
                 <div class="ui-task-actions" id="uiTaskActions">
@@ -943,8 +1077,8 @@
               </div>
             </div>
           </div>
-          <h3 class="feature-title">只响一声太容易被顺手划掉</h3>
-          <p class="feature-desc">
+          <h3 class="feature-title" data-i18n="card1Title">只响一声太容易被顺手划掉</h3>
+          <p class="feature-desc" data-i18n="card1Desc">
             到点直接播放完整音频，用声音促使你离开键盘。
           </p>
         </div>
@@ -968,15 +1102,15 @@
               <div class="ui-modes-group">
                 <span class="ui-mode-pill active">
                   <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                  定时
+                  <span data-i18n="card2Mode1">定时</span>
                 </span>
-                <span class="ui-mode-pill normal">循环</span>
-                <span class="ui-mode-pill normal">倒计时</span>
+                <span class="ui-mode-pill normal" data-i18n="card2Mode2">循环</span>
+                <span class="ui-mode-pill normal" data-i18n="card2Mode3">倒计时</span>
               </div>
             </div>
           </div>
-          <h3 class="feature-title">设闹钟嫌繁琐往往懒得去调</h3>
-          <p class="feature-desc">
+          <h3 class="feature-title" data-i18n="card2Title">设闹钟嫌繁琐往往懒得去调</h3>
+          <p class="feature-desc" data-i18n="card2Desc">
             输入“半小时后提醒我”，自动识别时间，回车即启动。
           </p>
         </div>
@@ -1002,10 +1136,31 @@
               </div>
             </div>
           </div>
-          <h3 class="feature-title">总记不清今天还剩什么安排</h3>
-          <p class="feature-desc">
+          <h3 class="feature-title" data-i18n="card3Title">总记不清今天还剩什么安排</h3>
+          <p class="feature-desc" data-i18n="card3Desc">
             常驻菜单栏，彩色时间轴一眼看清全天排期与剩余时间。
           </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 温和差异化对比区 -->
+    <section class="comparison container" aria-labelledby="comparisonTitle">
+      <div class="comparison-header">
+        <h2 class="comparison-title" id="comparisonTitle" data-i18n="cmpTitle">为什么不用系统自带提醒事项或时钟？</h2>
+      </div>
+      <div class="comparison-grid">
+        <div class="comparison-card">
+          <div class="comparison-card-title">
+            <span data-i18n="cmpBuiltinName">系统自带提醒 / 时钟</span>
+          </div>
+          <p class="feature-desc" data-i18n="cmpBuiltinDesc">适合跨端同步，但横幅只响一声，专注时极易顺手划掉。</p>
+        </div>
+        <div class="comparison-card is-ours">
+          <div class="comparison-card-title">
+            <span>It's Time</span>
+          </div>
+          <p class="feature-desc" style="color: var(--text-main);" data-i18n="cmpOursDesc">到点淡入播放完整本地音频，用声音让你真正停下来。</p>
         </div>
       </div>
     </section>
@@ -1014,41 +1169,159 @@
   <!-- 极简页脚 -->
   <footer>
     <div class="container footer-content">
-      <div>
+      <div data-i18n="footerMeta">
         It's Time · 适用于 macOS 13+ · 基于 MIT 协议开源
       </div>
       <div class="footer-links">
-        <a href="https://github.com/simpfly/its-time-mac" target="_blank">GitHub 仓库</a>
+        <a href="https://simpfly.info/about" target="_blank" rel="noopener noreferrer" data-i18n="footerDev">开发者 simpfly</a>
+        <a href="https://github.com/simpfly/its-time-mac" target="_blank" data-i18n="footerRepo">GitHub 仓库</a>
         <a href="https://github.com/simpfly/its-time-mac/releases" target="_blank">Releases</a>
       </div>
     </div>
   </footer>
 
   <script>
-    // 轮播事项配置
-    const tasks = [
-      {
-        text: '做眼保健操',
-        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>'
+    const I18N = {
+      zh: {
+        pageTitle: "It's Time - 定时播放 不被忽略 | macOS 原生极简定时助手",
+        navDownload: '免费下载',
+        heroTitle: '定时播放 不被忽略',
+        heroDownload: '下载 macOS 版',
+        heroSource: '查看源码',
+        card1TaskName: '做眼保健操',
+        card1Duration: '45分钟',
+        card1AudioName: '眼保健操.mp3',
+        card1BadgeIdle: '循环 下次 15:27',
+        card1BadgePlaying: '正在播放 · ',
+        card1Title: '只响一声太容易被顺手划掉',
+        card1Desc: '到点直接播放完整音频，用声音促使你离开键盘。',
+        card2Phrase: '半小时后提醒我',
+        card2Started: '已启动',
+        card2StartedReduced: '已启动 · 15:28',
+        card2Mode1: '定时',
+        card2Mode2: '循环',
+        card2Mode3: '倒计时',
+        card2Title: '设闹钟嫌繁琐往往懒得去调',
+        card2Desc: '输入“半小时后提醒我”，自动识别时间，回车即启动。',
+        card3Title: '总记不清今天还剩什么安排',
+        card3Desc: '常驻菜单栏，彩色时间轴一眼看清全天排期与剩余时间。',
+        stripSteps: [
+          { progress: 0.04, color: '#0071e3', text: '当前 14:58 · 今日剩余 2 项', remain: '29m 后' },
+          { progress: 0.52, color: '#0d9488', text: '15:27 · 做眼保健操', remain: '即将开始' },
+          { progress: 1.0, color: '#7c3aed', text: '16:00 · 喝杯水', remain: '最后 1 项' }
+        ],
+        cmpTitle: '为什么不用系统自带提醒事项或时钟？',
+        cmpBuiltinName: '系统自带提醒 / 时钟',
+        cmpBuiltinDesc: '适合跨端同步，但横幅只响一声，专注时极易顺手划掉。',
+        cmpOursDesc: '到点淡入播放完整本地音频，用声音让你真正停下来。',
+        footerMeta: "It's Time · 适用于 macOS 13+ · 基于 MIT 协议开源",
+        footerDev: '开发者 simpfly',
+        footerRepo: 'GitHub 仓库',
+        tasks: ['做眼保健操', '练八段锦', '喝杯水', '站起来活动'],
+        switchLabel: 'EN'
       },
-      {
-        text: '练八段锦',
-        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"></circle><path d="m9 20 3-6 3 6"></path><path d="m6 8 6 2 6-2"></path><path d="M12 10v4"></path></svg>'
-      },
-      {
-        text: '喝杯水',
-        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>'
-      },
-      {
-        text: '站起来活动',
-        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4" r="2"></circle><path d="m15 22-3-7-3 7"></path><path d="M9 13V9l3 2 3-2v4"></path></svg>'
+      en: {
+        pageTitle: "It's Time — Scheduled Audio, Never Ignored | Native macOS Timer",
+        navDownload: 'Download',
+        heroTitle: 'Scheduled. Never Ignored.',
+        heroDownload: 'Download for macOS',
+        heroSource: 'View Source',
+        card1TaskName: 'Eye Exercises',
+        card1Duration: '45 min',
+        card1AudioName: 'eye-care.mp3',
+        card1BadgeIdle: 'Loop · Next 15:27',
+        card1BadgePlaying: 'Playing · ',
+        card1Title: 'A single chime is too easy to dismiss',
+        card1Desc: 'Plays a full local audio track on schedule so sound pulls you away from the keyboard.',
+        card2Phrase: 'Remind me in 30m',
+        card2Started: 'Started',
+        card2StartedReduced: 'Started · 15:28',
+        card2Mode1: 'Schedule',
+        card2Mode2: 'Loop',
+        card2Mode3: 'Timer',
+        card2Title: 'Setting alarms feels too tedious to bother',
+        card2Desc: 'Type "Remind me in 30m" in plain language, auto-parsed and launched on Enter.',
+        card3Title: 'Hard to track what is left in your day',
+        card3Desc: 'Lives in your menu bar with a color-coded timeline of today’s schedule and remaining time.',
+        stripSteps: [
+          { progress: 0.04, color: '#0071e3', text: 'Now 14:58 · 2 left today', remain: 'in 29m' },
+          { progress: 0.52, color: '#0d9488', text: '15:27 · Eye Exercises', remain: 'Starting' },
+          { progress: 1.0, color: '#7c3aed', text: '16:00 · Drink Water', remain: 'Last 1' }
+        ],
+        cmpTitle: 'Why not built-in Reminders or Clock?',
+        cmpBuiltinName: 'macOS Reminders / Clock',
+        cmpBuiltinDesc: 'Great for iCloud sync, yet a single banner chime is effortless to swipe away.',
+        cmpOursDesc: 'Fades in full local audio on schedule so sound actually pulls you away.',
+        footerMeta: "It's Time · macOS 13+ · MIT Open Source",
+        footerDev: 'By simpfly',
+        footerRepo: 'GitHub',
+        tasks: ['Eye Exercises', 'Baduanjin', 'Drink Water', 'Stand & Stretch'],
+        switchLabel: '中文'
       }
+    };
+
+    let currentLang = localStorage.getItem('itstime_lang') || (navigator.language && navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en');
+    if (!I18N[currentLang]) currentLang = 'zh';
+    let latestReleaseTag = '';
+
+    // 轮播事项配置
+    const taskIcons = [
+      '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+      '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"></circle><path d="m9 20 3-6 3 6"></path><path d="m6 8 6 2 6-2"></path><path d="M12 10v4"></path></svg>',
+      '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>',
+      '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4" r="2"></circle><path d="m15 22-3-7-3 7"></path><path d="M9 13V9l3 2 3-2v4"></path></svg>'
     ];
 
     let currentIndex = 0;
     const tickerGroup = document.getElementById('tickerGroup');
     const tickerText = document.getElementById('tickerText');
     const tickerIcon = document.getElementById('tickerIcon');
+    const langSwitchBtn = document.getElementById('langSwitchBtn');
+    const heroDownloadBtn = document.getElementById('heroDownloadBtn');
+    const navDownloadBtn = document.getElementById('navDownloadBtn');
+
+    function updateDownloadLabels() {
+      const t = I18N[currentLang];
+      if (heroDownloadBtn) {
+        heroDownloadBtn.textContent = latestReleaseTag ? `${t.heroDownload} · ${latestReleaseTag}` : t.heroDownload;
+      }
+      if (navDownloadBtn) {
+        navDownloadBtn.textContent = t.navDownload;
+      }
+    }
+
+    let resetAllCardSimulations = () => {};
+
+    function applyLanguage(lang) {
+      currentLang = I18N[lang] ? lang : 'zh';
+      localStorage.setItem('itstime_lang', currentLang);
+      const t = I18N[currentLang];
+
+      document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
+      document.title = t.pageTitle;
+
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (key && t[key] !== undefined) {
+          el.textContent = t[key];
+        }
+      });
+
+      if (langSwitchBtn) {
+        langSwitchBtn.textContent = t.switchLabel;
+      }
+      if (tickerText) {
+        tickerText.textContent = t.tasks[currentIndex % t.tasks.length];
+      }
+      updateDownloadLabels();
+      resetAllCardSimulations();
+    }
+
+    if (langSwitchBtn) {
+      langSwitchBtn.addEventListener('click', () => {
+        applyLanguage(currentLang === 'zh' ? 'en' : 'zh');
+      });
+    }
 
     function rotateTask() {
       if (!tickerGroup) return;
@@ -1056,9 +1329,10 @@
       tickerGroup.classList.add('fade-out');
 
       setTimeout(() => {
-        currentIndex = (currentIndex + 1) % tasks.length;
-        tickerText.textContent = tasks[currentIndex].text;
-        tickerIcon.innerHTML = tasks[currentIndex].icon;
+        const t = I18N[currentLang];
+        currentIndex = (currentIndex + 1) % t.tasks.length;
+        tickerText.textContent = t.tasks[currentIndex];
+        tickerIcon.innerHTML = taskIcons[currentIndex];
         tickerGroup.classList.remove('fade-out');
         tickerGroup.classList.add('fade-in');
       }, 200);
@@ -1084,9 +1358,35 @@
     }
     fetchGitHubStars();
 
+    // 动态拉取最新 Release 的 .dmg 直链（无 .dmg 时回退 .zip）
+    function fetchLatestRelease() {
+      fetch('https://api.github.com/repos/simpfly/its-time-mac/releases/latest')
+        .then(response => {
+          if (!response.ok) throw new Error('Release API failed');
+          return response.json();
+        })
+        .then(data => {
+          if (data.tag_name) {
+            latestReleaseTag = data.tag_name;
+            updateDownloadLabels();
+          }
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+          const dmgAsset = assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase().endsWith('.dmg'));
+          const zipAsset = assets.find(a => a && typeof a.name === 'string' && a.name.toLowerCase().endsWith('.zip'));
+          const targetUrl = (dmgAsset && dmgAsset.browser_download_url) || (zipAsset && zipAsset.browser_download_url);
+          if (targetUrl) {
+            if (heroDownloadBtn) heroDownloadBtn.setAttribute('href', targetUrl);
+            if (navDownloadBtn) navDownloadBtn.setAttribute('href', targetUrl);
+          }
+        })
+        .catch(() => {});
+    }
+    fetchLatestRelease();
+
     // 底部卖点卡片：悬浮 / 键盘聚焦模拟真实操作
     (function initFeatureSimulations() {
       const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const resetters = [];
 
       function bindCardSimulation(card, { onStart, onReset }) {
         if (!card) return;
@@ -1111,11 +1411,12 @@
         };
 
         const reset = () => {
-          if (!active) return;
           active = false;
           clearTimers();
           onReset();
         };
+
+        resetters.push(reset);
 
         card.addEventListener('mouseenter', start);
         card.addEventListener('focusin', start);
@@ -1127,6 +1428,10 @@
         });
       }
 
+      resetAllCardSimulations = () => {
+        resetters.forEach(fn => fn());
+      };
+
       // 卡片 1：模拟点击试听 / 到点自动播放完整音频
       const taskRow = document.getElementById('uiTaskRow');
       const taskActions = document.getElementById('uiTaskActions');
@@ -1136,17 +1441,19 @@
       bindCardSimulation(document.getElementById('featureCardAudio'), {
         onStart({ schedule, isReduced, isActive }) {
           if (!taskRow || !taskActions || !taskBadgeText || !audioProgress) return;
+          const t = I18N[currentLang];
           if (isReduced) {
             taskRow.classList.add('is-playing');
-            taskBadgeText.textContent = '正在播放 · 00:08';
+            taskBadgeText.textContent = `${t.card1BadgePlaying}00:08`;
             audioProgress.style.transform = 'scaleX(0.45)';
             return;
           }
 
           const runCycle = () => {
             if (!isActive()) return;
+            const cur = I18N[currentLang];
             taskRow.classList.remove('is-playing');
-            taskBadgeText.textContent = '循环 下次 15:27';
+            taskBadgeText.textContent = cur.card1BadgeIdle;
             audioProgress.style.transition = 'none';
             audioProgress.style.transform = 'scaleX(0)';
 
@@ -1157,14 +1464,14 @@
             schedule(() => {
               taskActions.classList.remove('is-clicking');
               taskRow.classList.add('is-playing');
-              taskBadgeText.textContent = '正在播放 · 00:00';
+              taskBadgeText.textContent = `${cur.card1BadgePlaying}00:00`;
               audioProgress.style.transition = 'transform 4.6s linear';
               audioProgress.style.transform = 'scaleX(1)';
             }, 260);
 
             for (let sec = 1; sec <= 4; sec++) {
               schedule(() => {
-                taskBadgeText.textContent = `正在播放 · 00:0${sec}`;
+                taskBadgeText.textContent = `${I18N[currentLang].card1BadgePlaying}00:0${sec}`;
               }, 260 + sec * 1000);
             }
 
@@ -1177,7 +1484,7 @@
           if (!taskRow || !taskActions || !taskBadgeText || !audioProgress) return;
           taskActions.classList.remove('is-clicking');
           taskRow.classList.remove('is-playing');
-          taskBadgeText.textContent = '循环 下次 15:27';
+          taskBadgeText.textContent = I18N[currentLang].card1BadgeIdle;
           audioProgress.style.transition = 'none';
           audioProgress.style.transform = 'scaleX(0)';
         }
@@ -1191,14 +1498,14 @@
       const submitIcon = document.getElementById('uiSubmitIcon');
       const playSvg = '<polygon points="5 3 19 12 5 21 5 3"></polygon>';
       const checkSvg = '<polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline>';
-      const phrase = '半小时后提醒我';
 
       bindCardSimulation(document.getElementById('featureCardQuickCreate'), {
         onStart({ schedule, isReduced, isActive }) {
           if (!createPanel || !inputText || !parsedChip || !submitBtn || !submitIcon) return;
+          const t = I18N[currentLang];
           if (isReduced) {
-            inputText.textContent = phrase;
-            parsedChip.textContent = '已启动 · 15:28';
+            inputText.textContent = t.card2Phrase;
+            parsedChip.textContent = t.card2StartedReduced;
             parsedChip.classList.add('is-visible', 'is-done');
             submitBtn.classList.add('is-submitted');
             submitIcon.innerHTML = checkSvg;
@@ -1207,6 +1514,8 @@
 
           const runCycle = () => {
             if (!isActive()) return;
+            const cur = I18N[currentLang];
+            const phrase = cur.card2Phrase;
             createPanel.classList.add('is-typing');
             inputText.textContent = '';
             parsedChip.textContent = '→ 15:28';
@@ -1214,11 +1523,12 @@
             submitBtn.classList.remove('is-pressed', 'is-submitted');
             submitIcon.innerHTML = playSvg;
 
-            const charDelay = 95;
+            const charDelay = currentLang === 'zh' ? 95 : 55;
+            const parseTrigger = Math.max(4, Math.floor(phrase.length * 0.55));
             for (let i = 1; i <= phrase.length; i++) {
               schedule(() => {
                 inputText.textContent = phrase.slice(0, i);
-                if (i === 4) {
+                if (i === parseTrigger) {
                   parsedChip.classList.add('is-visible');
                 }
               }, i * charDelay);
@@ -1233,7 +1543,7 @@
               submitBtn.classList.remove('is-pressed');
               submitBtn.classList.add('is-submitted');
               submitIcon.innerHTML = checkSvg;
-              parsedChip.textContent = '已启动';
+              parsedChip.textContent = I18N[currentLang].card2Started;
               parsedChip.classList.add('is-done');
               createPanel.classList.remove('is-typing');
             }, typedAt + 430);
@@ -1246,7 +1556,7 @@
         onReset() {
           if (!createPanel || !inputText || !parsedChip || !submitBtn || !submitIcon) return;
           createPanel.classList.remove('is-typing');
-          inputText.textContent = phrase;
+          inputText.textContent = I18N[currentLang].card2Phrase;
           parsedChip.textContent = '→ 15:28';
           parsedChip.classList.remove('is-visible', 'is-done');
           submitBtn.classList.remove('is-pressed', 'is-submitted');
@@ -1271,14 +1581,8 @@
         document.getElementById('uiStripPoint2')
       ];
 
-      const stripSteps = [
-        { progress: 0.04, color: '#0071e3', text: '当前 14:58 · 今日剩余 2 项', remain: '29m 后' },
-        { progress: 0.52, color: '#0d9488', text: '15:27 · 做眼保健操', remain: '即将开始' },
-        { progress: 1.0, color: '#7c3aed', text: '16:00 · 喝杯水', remain: '最后 1 项' }
-      ];
-
       const applyStripStep = (idx) => {
-        const step = stripSteps[idx];
+        const step = I18N[currentLang].stripSteps[idx];
         if (!step || !stripProgress || !stripStatus || !stripStatusDot || !stripStatusText || !stripRemain) return;
         stripProgress.style.transform = `scaleX(${step.progress})`;
         stripStatus.classList.add('is-highlighted');
@@ -1312,7 +1616,7 @@
           const runCycle = () => {
             if (!isActive()) return;
             applyStripStep(stepIdx);
-            stepIdx = (stepIdx + 1) % stripSteps.length;
+            stepIdx = (stepIdx + 1) % I18N[currentLang].stripSteps.length;
             schedule(runCycle, 1650);
           };
 
@@ -1320,16 +1624,19 @@
         },
         onReset() {
           if (!stripProgress || !stripStatus || !stripStatusDot || !stripStatusText || !stripRemain) return;
+          const firstStep = I18N[currentLang].stripSteps[0];
           stripProgress.style.transform = 'scaleX(0)';
           stripStatus.classList.remove('is-highlighted');
           stripStatusDot.style.backgroundColor = '#0071e3';
-          stripStatusText.textContent = '当前 14:58 · 今日剩余 2 项';
-          stripRemain.textContent = '29m 后';
+          stripStatusText.textContent = firstStep.text;
+          stripRemain.textContent = firstStep.remain;
           stripLabels.forEach(el => el && el.classList.remove('is-active', 'is-dim'));
           stripPoints.forEach(el => el && el.classList.remove('is-active'));
         }
       });
     })();
+
+    applyLanguage(currentLang);
   </script>
 </body>
 </html>
