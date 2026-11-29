@@ -73,6 +73,41 @@ public struct EventTriggerRecord: Identifiable, Codable, Equatable {
     public var effectiveIgnoredCount: Int { ignoredCount ?? 0 }
     public var effectiveDoneCount: Int { max(0, count - effectiveIgnoredCount) }
     
+    public static func normalizedKey(for taskName: String, fallbackId: UUID? = nil) -> String {
+        let trimmed = taskName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? (fallbackId?.uuidString ?? "") : trimmed
+    }
+    
+    /// 将同一事件名称（不同 UUID）的触发记录合并并按总次数倒序排列
+    public static func mergeByTaskName<S: Sequence>(_ events: S) -> [EventTriggerRecord] where S.Element == EventTriggerRecord {
+        var merged: [String: EventTriggerRecord] = [:]
+        for ev in events {
+            let key = normalizedKey(for: ev.taskName, fallbackId: ev.id)
+            if var exist = merged[key] {
+                exist.count += ev.count
+                let mergedIgnored = exist.effectiveIgnoredCount + ev.effectiveIgnoredCount
+                exist.ignoredCount = mergedIgnored > 0 ? mergedIgnored : nil
+                if ev.lastTriggeredAt >= exist.lastTriggeredAt {
+                    exist.lastTriggeredAt = ev.lastTriggeredAt
+                    exist.id = ev.id
+                    exist.triggerTypeTitle = ev.triggerTypeTitle
+                }
+                merged[key] = exist
+            } else {
+                merged[key] = ev
+            }
+        }
+        return merged.values.sorted {
+            if $0.count != $1.count {
+                return $0.count > $1.count
+            }
+            if $0.lastTriggeredAt != $1.lastTriggeredAt {
+                return $0.lastTriggeredAt > $1.lastTriggeredAt
+            }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+    
     public init(
         id: UUID,
         taskName: String,
@@ -173,17 +208,9 @@ public struct DailyScreenTimeRecord: Codable, Equatable {
         }
     }
     
-    /// 按触发次数倒序排列的事件列表（带稳定兜底排序）
+    /// 按触发次数倒序排列的事件列表（同名事件自动合并，带稳定兜底排序）
     public var sortedEventTriggers: [EventTriggerRecord] {
-        eventTriggers.values.sorted {
-            if $0.count != $1.count {
-                return $0.count > $1.count
-            }
-            if $0.lastTriggeredAt != $1.lastTriggeredAt {
-                return $0.lastTriggeredAt > $1.lastTriggeredAt
-            }
-            return $0.id.uuidString < $1.id.uuidString
-        }
+        EventTriggerRecord.mergeByTaskName(eventTriggers.values)
     }
     
     /// 今日所有事件累计触发的总次数
@@ -312,5 +339,20 @@ public struct AggregatedScreenTimeStats: Equatable {
         } else {
             return "\(minutes)m"
         }
+    }
+}
+
+/// 日历热力图单个日期格子的数据
+public struct HeatmapDayItem: Identifiable, Equatable {
+    public let id: String // yyyy-MM-dd
+    public let date: Date
+    public let value: Double // 应用为使用秒数，事件为触发次数
+    public let isFuture: Bool
+    
+    public init(id: String, date: Date, value: Double, isFuture: Bool = false) {
+        self.id = id
+        self.date = date
+        self.value = value
+        self.isFuture = isFuture
     }
 }

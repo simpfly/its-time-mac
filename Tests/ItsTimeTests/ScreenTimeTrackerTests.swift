@@ -113,6 +113,25 @@ final class ScreenTimeTrackerTests: XCTestCase {
     }
     
     @MainActor
+    func testEventTriggerSuppressedDuringDnd() {
+        let tracker = ScreenTimeTrackerService.shared
+        let prefs = AppPreferences.shared
+        let originalDnd = prefs.dndUntil
+        defer { prefs.dndUntil = originalDnd }
+        
+        let task = ScheduleTask(name: "免打扰期间不记录", trigger: .interval(intervalSeconds: 60))
+        let initialCount = tracker.todayTotalEventTriggerCount
+        let initialLogCount = tracker.currentStats.pastEventLogs.count
+        
+        prefs.enableDndForOneHour()
+        let logId = tracker.recordEventTrigger(for: task)
+        
+        XCTAssertNil(logId, "免打扰期间 recordEventTrigger 应返回 nil")
+        XCTAssertEqual(tracker.todayTotalEventTriggerCount, initialCount, "免打扰期间 recordEventTrigger 绝不能累加")
+        XCTAssertEqual(tracker.currentStats.pastEventLogs.count, initialLogCount, "免打扰期间绝不能写入流水日志")
+    }
+    
+    @MainActor
     func testTimeScopeAggregation() {
         let tracker = ScreenTimeTrackerService.shared
         tracker.recordAppUsageForTesting(bundleId: "com.apple.dt.Xcode", appName: "Xcode", duration: 3600, activations: 4)
@@ -381,5 +400,75 @@ final class ScreenTimeTrackerTests: XCTestCase {
         XCTAssertNil(decodedTrigger.ignoredCount)
         XCTAssertEqual(decodedTrigger.effectiveIgnoredCount, 0)
         XCTAssertEqual(decodedTrigger.effectiveDoneCount, 3)
+    }
+    
+    @MainActor
+    func testDeleteAppUsageSyncsTotalDuration() {
+        let tracker = ScreenTimeTrackerService.shared
+        tracker.clearTodayData()
+        tracker.selectedScope = .day
+        tracker.goToToday()
+        
+        tracker.recordAppUsageForTesting(bundleId: "com.apple.dt.Xcode", appName: "Xcode", duration: 1200)
+        tracker.recordAppUsageForTesting(bundleId: "com.apple.Safari", appName: "Safari", duration: 600)
+        
+        XCTAssertEqual(tracker.todayTotalSeconds, 1800, accuracy: 0.1)
+        XCTAssertEqual(tracker.currentStats.sortedApps.count, 2)
+        
+        tracker.deleteAppUsage(bundleId: "com.apple.dt.Xcode")
+        
+        XCTAssertEqual(tracker.todayTotalSeconds, 600, accuracy: 0.1)
+        XCTAssertEqual(tracker.currentStats.totalActiveSeconds, 600, accuracy: 0.1)
+        XCTAssertEqual(tracker.currentStats.sortedApps.map(\.bundleIdentifier), ["com.apple.Safari"])
+    }
+    
+    @MainActor
+    func testDeleteEventTriggerCleansLogsAndSummary() {
+        let tracker = ScreenTimeTrackerService.shared
+        tracker.clearTodayData()
+        tracker.selectedScope = .day
+        tracker.goToToday()
+        
+        let taskA = ScheduleTask(name: "喝水", trigger: .interval(intervalSeconds: 1800))
+        let taskB = ScheduleTask(name: "站立", trigger: .interval(intervalSeconds: 3600))
+        
+        tracker.recordEventTrigger(for: taskA)
+        tracker.recordEventTrigger(for: taskA)
+        tracker.recordEventTrigger(for: taskB)
+        
+        XCTAssertEqual(tracker.todayTotalEventTriggerCount, 3)
+        XCTAssertEqual(tracker.currentStats.pastEventLogs.count, 3)
+        
+        tracker.deleteEventTrigger(taskId: taskA.id)
+        
+        XCTAssertEqual(tracker.todayTotalEventTriggerCount, 1)
+        XCTAssertEqual(tracker.currentStats.sortedEventTriggers.map(\.id), [taskB.id])
+        XCTAssertEqual(tracker.currentStats.pastEventLogs.count, 1)
+        XCTAssertEqual(tracker.currentStats.pastEventLogs.first?.taskId, taskB.id)
+    }
+    
+    @MainActor
+    func testHeatmapDataAggregation() {
+        let tracker = ScreenTimeTrackerService.shared
+        tracker.clearTodayData()
+        tracker.goToToday()
+        
+        tracker.recordAppUsageForTesting(bundleId: "com.apple.dt.Xcode", appName: "Xcode", duration: 900)
+        let task = ScheduleTask(name: "休息", trigger: .interval(intervalSeconds: 1800))
+        tracker.recordEventTrigger(for: task)
+        tracker.recordEventTrigger(for: task)
+        
+        let appHeatmap = tracker.appHeatmapData(bundleId: "com.apple.dt.Xcode", weeks: 16)
+        let eventHeatmap = tracker.eventHeatmapData(taskId: task.id, weeks: 16)
+        
+        XCTAssertEqual(appHeatmap.count, 112)
+        XCTAssertEqual(eventHeatmap.count, 112)
+        
+        let calendar = Calendar.current
+        let todayAppItem = appHeatmap.first(where: { calendar.isDateInToday($0.date) })
+        let todayEventItem = eventHeatmap.first(where: { calendar.isDateInToday($0.date) })
+        XCTAssertEqual(todayAppItem?.value ?? -1, 900, accuracy: 0.1)
+        XCTAssertEqual(todayEventItem?.value ?? -1, 2, accuracy: 0.1)
+        XCTAssertFalse(todayAppItem?.isFuture ?? true)
     }
 }

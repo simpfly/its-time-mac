@@ -10,6 +10,8 @@ public struct ScreenTimeView: View {
     @State private var selectedTab: TabType = .apps
     @State private var showingClearConfirmation: Bool = false
     @State private var showingDatePicker: Bool = false
+    @State private var expandedAppId: String? = nil
+    @State private var expandedEventId: UUID? = nil
     
     public enum TabType: String, CaseIterable {
         case apps = "应用"
@@ -266,38 +268,57 @@ public struct ScreenTimeView: View {
                 let maxDuration = apps.first?.durationSeconds ?? 1
                 ForEach(apps) { app in
                     let progress = maxDuration > 0 ? (app.durationSeconds / maxDuration) : 0
+                    let isExpanded = expandedAppId == app.bundleIdentifier
                     
-                    VStack(spacing: 5) {
-                        HStack(spacing: 8) {
-                            Image(nsImage: tracker.icon(for: app.bundleIdentifier))
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 20, height: 20)
+                    VStack(spacing: 8) {
+                        VStack(spacing: 5) {
+                            HStack(spacing: 8) {
+                                Image(nsImage: tracker.icon(for: app.bundleIdentifier))
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 20, height: 20)
+                                
+                                Text(app.appName)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .lineLimit(1)
+                                
+                                Spacer()
+                                
+                                Text(app.formattedDuration)
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundColor(.primary.opacity(0.85))
+                            }
                             
-                            Text(app.appName)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                            
-                            Spacer()
-                            
-                            Text(app.formattedDuration)
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundColor(.primary.opacity(0.85))
+                            // 纤细高对比度进度条（纯靠长度传达占比，无须冗余文字）
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(Color.secondary.opacity(0.1))
+                                        .frame(height: 3)
+                                    
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(Color.accentColor.opacity(0.85))
+                                        .frame(width: max(3, geo.size.width * CGFloat(progress)), height: 3)
+                                }
+                            }
+                            .frame(height: 3)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            expandedAppId = isExpanded ? nil : app.bundleIdentifier
                         }
                         
-                        // 纤细高对比度进度条（纯靠长度传达占比，无须冗余文字）
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(Color.secondary.opacity(0.1))
-                                    .frame(height: 3)
-                                
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(Color.accentColor.opacity(0.85))
-                                    .frame(width: max(3, geo.size.width * CGFloat(progress)), height: 3)
-                            }
+                        if isExpanded {
+                            Divider()
+                                .opacity(0.12)
+                            
+                            ActivityHeatmapView(
+                                items: tracker.appHeatmapData(bundleId: app.bundleIdentifier),
+                                anchorDate: tracker.anchorDate,
+                                tint: .accentColor,
+                                valueFormatter: Self.formatHeatmapDuration
+                            )
                         }
-                        .frame(height: 3)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
@@ -305,6 +326,14 @@ public struct ScreenTimeView: View {
                         RoundedRectangle(cornerRadius: 8)
                             .fill(Color(NSColor.controlBackgroundColor).opacity(0.35))
                     )
+                    .contextMenu {
+                        Button("删除记录", role: .destructive) {
+                            if expandedAppId == app.bundleIdentifier {
+                                expandedAppId = nil
+                            }
+                            tracker.deleteAppUsage(bundleId: app.bundleIdentifier)
+                        }
+                    }
                 }
             }
         }
@@ -328,54 +357,49 @@ public struct ScreenTimeView: View {
                     .padding(.bottom, 2)
                 }
                 
-                let maxCount = max(1, events.first?.count ?? 1)
+                let maxCount = max(1, events.map(\.count).max() ?? 1)
                 ForEach(events) { event in
-                    let ratio = CGFloat(event.count) / CGFloat(maxCount)
                     let kind = TimelineEventItem.TimelineKind.resolve(
                         taskId: event.id,
                         triggerTypeTitle: event.triggerTypeTitle,
                         tasks: tasks
                     )
+                    let isExpanded = expandedEventId == event.id
                     
-                    HStack(spacing: 10) {
-                        Image(systemName: kind.icon)
-                            .font(.system(size: 12))
-                            .foregroundColor(kind.color)
-                            .frame(width: 20, height: 20)
+                    VStack(spacing: 8) {
+                        EventRowProportionCapsule(
+                            event: event,
+                            kind: kind,
+                            maxCount: maxCount,
+                            totalDone: totalDone,
+                            totalIgnored: totalIgnored
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            expandedEventId = isExpanded ? nil : event.id
+                        }
                         
-                        Text(event.taskName)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                        
-                        Spacer()
-                        
-                        if event.effectiveIgnoredCount > 0 {
-                            HStack(spacing: 6) {
-                                Text("\(event.effectiveDoneCount)")
-                                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                                    .foregroundColor(kind.color)
-                                Text("· \(event.effectiveIgnoredCount) 忽略")
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                                    .foregroundColor(.secondary)
-                            }
-                        } else {
-                            Text("\(event.count)")
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundColor(kind.color)
+                        if isExpanded {
+                            ActivityHeatmapView(
+                                items: tracker.eventHeatmapData(taskName: event.taskName),
+                                anchorDate: tracker.anchorDate,
+                                tint: kind.color,
+                                valueFormatter: { "\(Int($0))次" }
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 8)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Color(NSColor.controlBackgroundColor).opacity(0.35)
-                                kind.color.opacity(0.15)
-                                    .frame(width: max(4, geo.size.width * ratio))
-                            }
-                        }
-                    )
+                    .background(Color(NSColor.controlBackgroundColor).opacity(isExpanded ? 0.25 : 0.0))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .contextMenu {
+                        Button("删除记录", role: .destructive) {
+                            if expandedEventId == event.id {
+                                expandedEventId = nil
+                            }
+                            tracker.deleteEventTrigger(taskName: event.taskName)
+                        }
+                    }
                 }
             }
         }
@@ -409,6 +433,20 @@ public struct ScreenTimeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
+    }
+    
+    private static func formatHeatmapDuration(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        if total <= 0 { return "0分钟" }
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        if hours > 0 {
+            return "\(hours)小时\(minutes)分"
+        } else if minutes > 0 {
+            return "\(minutes)分钟"
+        } else {
+            return "\(total)秒"
+        }
     }
 }
 
@@ -886,6 +924,33 @@ struct ScreenTimeProportionStrip: View {
     }
 }
 
+// MARK: - 共享双区比例布局计算（确保顶部汇总条与下方每一行像素级对齐）
+private struct EventProportionLayout {
+    let gap: CGFloat
+    let doneAreaWidth: CGFloat
+    let ignoredAreaWidth: CGFloat
+    
+    init(totalWidth: CGFloat, totalDone: Int, totalIgnored: Int) {
+        let hasBoth = totalDone > 0 && totalIgnored > 0
+        self.gap = hasBoth ? 4 : 0
+        let usableWidth = max(0, totalWidth - gap)
+        if totalDone == 0 {
+            self.doneAreaWidth = 0
+            self.ignoredAreaWidth = usableWidth
+        } else if totalIgnored == 0 {
+            self.doneAreaWidth = usableWidth
+            self.ignoredAreaWidth = 0
+        } else {
+            let total = max(1, totalDone + totalIgnored)
+            let minBoxWidth = min(96, usableWidth * 0.25)
+            let proposed = usableWidth * CGFloat(totalDone) / CGFloat(total)
+            let clampedDone = min(usableWidth - minBoxWidth, max(minBoxWidth, proposed))
+            self.doneAreaWidth = clampedDone
+            self.ignoredAreaWidth = max(0, usableWidth - clampedDone)
+        }
+    }
+}
+
 // MARK: - 事件执行 vs 忽略双色比例条（仅在有忽略记录时展示）
 private struct EventExecutionProportionStrip: View {
     let doneCount: Int
@@ -897,24 +962,18 @@ private struct EventExecutionProportionStrip: View {
         let ignoredPct = 100 - donePct
         
         GeometryReader { geo in
-            let gap: CGFloat = (doneCount > 0 && ignoredCount > 0) ? 4 : 0
-            let usableWidth = max(0, geo.size.width - gap)
-            let minBoxWidth: CGFloat = min(68, usableWidth * 0.38)
+            let layout = EventProportionLayout(
+                totalWidth: geo.size.width,
+                totalDone: doneCount,
+                totalIgnored: ignoredCount
+            )
             
-            let doneWidth: CGFloat = {
-                if doneCount == 0 { return 0 }
-                if ignoredCount == 0 { return usableWidth }
-                let proposed = usableWidth * CGFloat(doneCount) / CGFloat(total)
-                return min(usableWidth - minBoxWidth, max(minBoxWidth, proposed))
-            }()
-            let ignoredWidth = max(0, usableWidth - doneWidth)
-            
-            HStack(spacing: gap) {
+            HStack(spacing: layout.gap) {
                 if doneCount > 0 {
                     ProportionSegmentBox(
                         title: "执行",
                         valueText: "\(doneCount)次",
-                        width: doneWidth,
+                        width: layout.doneAreaWidth,
                         tint: .blue,
                         helpText: "已执行 \(doneCount) 次（\(donePct)%）"
                     )
@@ -923,7 +982,7 @@ private struct EventExecutionProportionStrip: View {
                     ProportionSegmentBox(
                         title: "忽略",
                         valueText: "\(ignoredCount)次",
-                        width: ignoredWidth,
+                        width: layout.ignoredAreaWidth,
                         tint: .secondary,
                         helpText: "已忽略 \(ignoredCount) 次（\(ignoredPct)%）"
                     )
@@ -932,6 +991,123 @@ private struct EventExecutionProportionStrip: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
         }
         .frame(height: 26)
+    }
+}
+
+// MARK: - 单条事件执行 vs 忽略双段比例条（与上方执行/忽略分区严格对齐）
+private struct EventRowProportionCapsule: View {
+    let event: EventTriggerRecord
+    let kind: TimelineEventItem.TimelineKind
+    let maxCount: Int
+    let totalDone: Int
+    let totalIgnored: Int
+    
+    var body: some View {
+        let doneCount = event.effectiveDoneCount
+        let ignoredCount = event.effectiveIgnoredCount
+        
+        Group {
+            if totalIgnored > 0 {
+                GeometryReader { geo in
+                    let layout = EventProportionLayout(
+                        totalWidth: geo.size.width,
+                        totalDone: totalDone,
+                        totalIgnored: totalIgnored
+                    )
+                    let doneRatio = totalDone > 0 ? CGFloat(doneCount) / CGFloat(totalDone) : 0
+                    let ignoredRatio = totalIgnored > 0 ? CGFloat(ignoredCount) / CGFloat(totalIgnored) : 0
+                    
+                    HStack(spacing: 8) {
+                        Image(systemName: kind.icon)
+                            .font(.system(size: 12))
+                            .foregroundColor(doneCount > 0 ? kind.color : .secondary)
+                            .frame(width: 20, height: 20)
+                        
+                        Text(event.taskName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(doneCount > 0 ? .primary : .secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        
+                        Spacer(minLength: 8)
+                        
+                        Text(doneCount > 0 ? "\(doneCount)" : "")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(kind.color)
+                            .frame(width: 32, alignment: .trailing)
+                        
+                        Text(ignoredCount > 0 ? "\(ignoredCount)" : "")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .frame(width: 32, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+                    .background(
+                        ZStack {
+                            Color(NSColor.controlBackgroundColor).opacity(0.35)
+                            
+                            // 执行比例条：从左向右，限定在执行区内
+                            HStack(spacing: 0) {
+                                if doneCount > 0 && layout.doneAreaWidth > 0 {
+                                    kind.color.opacity(0.16)
+                                        .frame(width: max(2, layout.doneAreaWidth * doneRatio))
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            
+                            // 忽略比例条：从右向左，限定在忽略区内
+                            HStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                if ignoredCount > 0 && layout.ignoredAreaWidth > 0 {
+                                    Color.secondary.opacity(0.22)
+                                        .frame(width: max(2, layout.ignoredAreaWidth * ignoredRatio))
+                                }
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .frame(height: 36)
+            } else {
+                // 无任何忽略记录时，整行展示执行进度条
+                let ratio = CGFloat(doneCount) / CGFloat(max(1, maxCount))
+                HStack(spacing: 10) {
+                    Image(systemName: kind.icon)
+                        .font(.system(size: 12))
+                        .foregroundColor(kind.color)
+                        .frame(width: 20, height: 20)
+                    
+                    Text(event.taskName)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    
+                    Spacer(minLength: 4)
+                    
+                    Text("\(doneCount)")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(kind.color)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Color(NSColor.controlBackgroundColor).opacity(0.35)
+                            kind.color.opacity(0.15)
+                                .frame(width: max(4, geo.size.width * ratio))
+                        }
+                    }
+                )
+            }
+        }
+        .floatingTooltip(
+            ignoredCount > 0
+                ? "已执行 \(doneCount) 次 · 已忽略 \(ignoredCount) 次"
+                : "已执行 \(doneCount) 次"
+        )
     }
 }
 
@@ -998,5 +1174,103 @@ private struct DateCapsuleButton: View {
         .buttonStyle(.plain)
         .disabled(!isClickable)
         .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - 日历热力图组件（16 周 × 7 天，极简无冗余）
+private struct ActivityHeatmapView: View {
+    let items: [HeatmapDayItem]
+    let anchorDate: Date
+    let tint: Color
+    let valueFormatter: (Double) -> String
+    
+    @State private var hoveredItem: HeatmapDayItem? = nil
+    private let calendar = Calendar.current
+    
+    private static let tooltipDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "M月d日"
+        return df
+    }()
+    
+    private var maxValue: Double {
+        items.filter { !$0.isFuture }.map(\.value).max() ?? 0
+    }
+    
+    private var weeks: [[HeatmapDayItem]] {
+        stride(from: 0, to: items.count, by: 7).map { idx in
+            Array(items[idx..<min(idx + 7, items.count)])
+        }
+    }
+    
+    private var rangeText: String {
+        guard let first = items.first?.date, let last = items.last?.date else { return "" }
+        return "\(Self.tooltipDateFormatter.string(from: first)) - \(Self.tooltipDateFormatter.string(from: last))"
+    }
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(rangeText)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.secondary.opacity(0.75))
+                
+                Spacer()
+                
+                if let hovered = hoveredItem, !hovered.isFuture {
+                    Text("\(Self.tooltipDateFormatter.string(from: hovered.date)) · \(valueFormatter(hovered.value))")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(.primary)
+                }
+            }
+            .frame(height: 14)
+            
+            HStack(spacing: 3) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    VStack(spacing: 3) {
+                        ForEach(week) { item in
+                            let isAnchor = calendar.isDate(item.date, inSameDayAs: anchorDate)
+                            let isHovered = hoveredItem?.id == item.id && !item.isFuture
+                            
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(cellColor(for: item))
+                                .frame(maxWidth: .infinity)
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 2.5)
+                                        .strokeBorder(
+                                            isHovered ? Color.primary.opacity(0.65) : (isAnchor ? tint.opacity(0.85) : Color.clear),
+                                            lineWidth: isHovered || isAnchor ? 1 : 0
+                                        )
+                                )
+                                .onHover { hovering in
+                                    if hovering && !item.isFuture {
+                                        hoveredItem = item
+                                    } else if hoveredItem?.id == item.id {
+                                        hoveredItem = nil
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+    
+    private func cellColor(for item: HeatmapDayItem) -> Color {
+        if item.isFuture {
+            return Color.secondary.opacity(0.04)
+        }
+        guard item.value > 0, maxValue > 0 else {
+            return Color.secondary.opacity(0.1)
+        }
+        let ratio = item.value / maxValue
+        switch ratio {
+        case 0..<0.25: return tint.opacity(0.28)
+        case 0.25..<0.5: return tint.opacity(0.50)
+        case 0.5..<0.75: return tint.opacity(0.75)
+        default: return tint.opacity(0.95)
+        }
     }
 }

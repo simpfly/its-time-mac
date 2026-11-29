@@ -231,34 +231,9 @@ public struct CompactTimelineStripView: View {
             }
         }
         
-        // 3. 若当前统计的是今天（日维度且为今日），补充 scheduler.tasks 中今日已触发但未记入统计的任务，以及系统日历今日已过日程
+        // 3. 若当前统计的是今天（日维度且为今日），补充系统日历今日已过日程（定时任务仅以实际触发记录为准）
         let isViewingToday = tracker.selectedScope == .day && calendar.isDateInToday(tracker.anchorDate)
         if isViewingToday {
-            for task in scheduler.tasks {
-                if task.effectiveTriggerCount > 0,
-                   let lastDate = task.lastTriggeredAt,
-                   lastDate <= now && calendar.isDateInToday(lastDate) {
-                    let taskIdStr = "task_\(task.id)"
-                    if !recordedIds.contains(taskIdStr) {
-                        let kind: TimelineEventItem.TimelineKind
-                        switch task.trigger {
-                        case .countdown: kind = .countdown
-                        case .daily: kind = .daily
-                        case .interval: kind = .interval
-                        case .once: kind = .once
-                        }
-                        list.append(TimelineEventItem(
-                            id: taskIdStr,
-                            name: task.name,
-                            date: lastDate,
-                            kind: kind,
-                            actionDesc: task.action.summary
-                        ))
-                        recordedIds.insert(taskIdStr)
-                    }
-                }
-            }
-            
             if eventKit.isCalendarAuthorized {
                 for ev in eventKit.todayCalendarEvents {
                     if !ev.isAllDay && ev.startDate < now {

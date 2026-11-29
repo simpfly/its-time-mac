@@ -315,6 +315,8 @@ public final class AudioService: NSObject, ObservableObject, AVAudioPlayerDelega
     
     // MARK: - 专属温和通知提示音 (Chime)
     private var chimePlayer: AVAudioPlayer?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var pendingSpeechWorkItem: DispatchWorkItem?
     
     /// 播放温和空灵的到期专属提示音（柔和起音、无爆音、平滑衰减）
     public func playNotificationChime(volume: Double = 0.85) {
@@ -337,6 +339,58 @@ public final class AudioService: NSObject, ObservableObject, AVAudioPlayerDelega
         }
         
         NSSound(named: "Glass")?.play()
+    }
+    
+    /// 使用 macOS 原生语音引擎播报提醒文案（支持先“叮”后延迟播报，自动优先选择更自然的系统音色）
+    public func speakAnnouncement(_ text: String, delay: TimeInterval = 0) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isMuted else { return }
+        
+        stopSpeech()
+        
+        let speakBlock = { [weak self] in
+            guard let self, !self.isMuted else { return }
+            let utterance = AVSpeechUtterance(string: trimmed)
+            utterance.voice = Self.preferredChineseVoice()
+            utterance.volume = Float(max(0.1, min(1.0, self.volume)))
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+            self.speechSynthesizer.speak(utterance)
+        }
+        
+        if delay > 0 {
+            let workItem = DispatchWorkItem(block: speakBlock)
+            pendingSpeechWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+        } else {
+            speakBlock()
+        }
+    }
+    
+    /// 立即停止当前或待执行的语音播报
+    public func stopSpeech() {
+        pendingSpeechWorkItem?.cancel()
+        pendingSpeechWorkItem = nil
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+    
+    private static func preferredChineseVoice() -> AVSpeechSynthesisVoice? {
+        let chineseVoices = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.hasPrefix("zh-CN") || $0.language.hasPrefix("zh_CN") || $0.language.hasPrefix("zh")
+        }
+        let sorted = chineseVoices.sorted { lhs, rhs in
+            if lhs.quality.rawValue != rhs.quality.rawValue {
+                return lhs.quality.rawValue > rhs.quality.rawValue
+            }
+            let lhsCN = lhs.language.hasPrefix("zh-CN") || lhs.language.hasPrefix("zh_CN")
+            let rhsCN = rhs.language.hasPrefix("zh-CN") || rhs.language.hasPrefix("zh_CN")
+            if lhsCN != rhsCN {
+                return lhsCN
+            }
+            return lhs.name == "Tingting"
+        }
+        return sorted.first ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
 
     // AVAudioPlayerDelegate

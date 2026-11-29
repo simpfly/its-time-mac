@@ -636,17 +636,9 @@ public final class SchedulerEngine: ObservableObject {
     /// 启动音频任务倒计时预告卡片（根据偏好设置决定预告秒数）
     public func startAudioPreAlert(for task: ScheduleTask) {
         let seconds = max(1, AppPreferences.shared.audioPreAlertSeconds)
-        // 若处于全屏或会议避让中，跳过预告卡片并直接进入避让处理
+        // 若处于全屏或会议避让中，跳过预告卡片并直接进入避让处理（记为已忽略）
         if AppPreferences.shared.avoidanceEnabled && InterruptionGuard.shouldAvoidNow() {
-            if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
-                tasks[idx].lastTriggeredAt = Date()
-                if case .once = tasks[idx].trigger {
-                    tasks[idx].isEnabled = false
-                } else if case .countdown(let total) = tasks[idx].trigger {
-                    tasks[idx].countdownRemainingSeconds = total
-                }
-                saveTasks()
-            }
+            recordIgnoredTrigger(for: task, resetTriggerState: true)
             if AppPreferences.shared.avoidanceBehavior == .silentNotification {
                 notify(title: "定时提醒（已避让）", body: "「\(task.name)」时间已到", withSystemSound: false)
             }
@@ -694,28 +686,46 @@ public final class SchedulerEngine: ObservableObject {
     /// 用户在气泡点击“跳过本次”
     public func skipAudioPreAlert() {
         guard let alert = self.pendingAudioAlert else { return }
-        if let idx = tasks.firstIndex(where: { $0.id == alert.task.id }) {
-            let now = Date()
-            tasks[idx].lastTriggeredAt = now
-            tasks[idx].triggerCount = tasks[idx].effectiveTriggerCount + 1
-            if case .countdown(let total) = tasks[idx].trigger {
-                tasks[idx].countdownRemainingSeconds = total
-            } else if case .once = tasks[idx].trigger {
-                tasks[idx].isEnabled = false
-            }
-            saveTasks()
+        if AppPreferences.shared.isDndActive {
+            AudioPreAlertHUD.shared.dismiss()
+            self.pendingAudioAlert = nil
+            return
         }
-        if let logId = ScreenTimeTrackerService.shared.recordEventTrigger(for: alert.task) {
-            ScreenTimeTrackerService.shared.markEventLogIgnored(logId: logId)
-        }
+        recordIgnoredTrigger(for: alert.task, resetTriggerState: true)
         AudioPreAlertHUD.shared.dismiss()
         self.pendingAudioAlert = nil
     }
     
+    /// 将被跳过或被避让阻止的触发统一记录为「已忽略」
+    private func recordIgnoredTrigger(for task: ScheduleTask, resetTriggerState: Bool) {
+        if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[idx].triggerCount = tasks[idx].effectiveTriggerCount + 1
+            if resetTriggerState {
+                tasks[idx].lastTriggeredAt = Date()
+                if case .countdown(let total) = tasks[idx].trigger {
+                    tasks[idx].countdownRemainingSeconds = total
+                } else if case .once = tasks[idx].trigger {
+                    tasks[idx].isEnabled = false
+                }
+            }
+            saveTasks()
+        }
+        if let logId = ScreenTimeTrackerService.shared.recordEventTrigger(for: task) {
+            ScreenTimeTrackerService.shared.markEventLogIgnored(logId: logId)
+        }
+    }
+    
     /// 执行动作（手动测试运行时不计入正式触发统计）
     public func executeAction(for task: ScheduleTask, isManualTest: Bool = false) {
+        // 临时免打扰期间：自动调度不触发、不记录
+        if !isManualTest && AppPreferences.shared.isDndActive {
+            return
+        }
         // 全屏或会议场景自动避让（仅针对自动调度触发，手动测试不受影响）
         if !isManualTest && AppPreferences.shared.avoidanceEnabled && InterruptionGuard.shouldAvoidNow() {
+            if case .playLocalAudio = task.action {
+                recordIgnoredTrigger(for: task, resetTriggerState: false)
+            }
             if AppPreferences.shared.avoidanceBehavior == .silentNotification {
                 notify(
                     title: "定时提醒（已避让）",
@@ -740,6 +750,9 @@ public final class SchedulerEngine: ObservableObject {
         switch task.action {
         case .none:
             AudioService.shared.playNotificationChime()
+            if task.effectiveVoiceAnnouncementEnabled {
+                AudioService.shared.speakAnnouncement(task.name, delay: 0.45)
+            }
             notify(
                 title: "声音通知",
                 body: "「\(task.name)」时间已到！",
@@ -748,6 +761,15 @@ public final class SchedulerEngine: ObservableObject {
             
         case .popupContent(let mode):
             AudioService.shared.playNotificationChime()
+            if task.effectiveVoiceAnnouncementEnabled {
+                let speechText: String
+                if case .textNotification(let msg) = mode, !msg.isEmpty {
+                    speechText = msg
+                } else {
+                    speechText = task.name
+                }
+                AudioService.shared.speakAnnouncement(speechText, delay: 0.45)
+            }
             if case .textNotification(let msg) = mode {
                 let alertMsg = msg.isEmpty ? task.name : msg
                 // 根据任务触发类型获取专属高亮颜色
@@ -819,6 +841,9 @@ public final class SchedulerEngine: ObservableObject {
             
         case .openURL(let urlString):
             AudioService.shared.playNotificationChime()
+            if task.effectiveVoiceAnnouncementEnabled {
+                AudioService.shared.speakAnnouncement(task.name, delay: 0.45)
+            }
             let (_, sanitized) = ScheduleTask.sanitizeURLString(urlString)
             if let targetURL = URL(string: sanitized) {
                 NSWorkspace.shared.open(targetURL)

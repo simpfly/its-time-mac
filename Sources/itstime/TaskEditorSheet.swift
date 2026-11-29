@@ -36,6 +36,7 @@ struct TaskEditorSheet: View {
     
     // 动作类型 0: 仅提醒, 1: 清单/日程, 2: 播放音频, 3: 打开链接
     @State private var actionTypeIndex: Int = 0
+    @State private var isVoiceAnnouncementEnabled: Bool = false
     
     // Checklist/日程参数
     @State private var popupModeIndex: Int = 0 // 0: 自定义清单, 1: 今日日程
@@ -132,6 +133,29 @@ struct TaskEditorSheet: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.primary)
                 Spacer()
+                if actionTypeIndex != 2 {
+                    Button(action: {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            isVoiceAnnouncementEnabled.toggle()
+                        }
+                    }) {
+                        Image(systemName: isVoiceAnnouncementEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(isVoiceAnnouncementEnabled ? .accentColor : .secondary.opacity(0.75))
+                            .frame(width: 28, height: 24)
+                            .background(isVoiceAnnouncementEnabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(
+                                        isVoiceAnnouncementEnabled ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12),
+                                        lineWidth: 0.8
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .floatingTooltip(isVoiceAnnouncementEnabled ? "语音播报：开" : "语音播报：关")
+                }
             }
             
             Picker("", selection: $actionTypeIndex) {
@@ -930,10 +954,12 @@ struct TaskEditorSheet: View {
         guard let task = editingTask else {
             name = ""
             actionTypeIndex = 0
+            isVoiceAnnouncementEnabled = false
             return
         }
         
         name = task.name
+        isVoiceAnnouncementEnabled = task.effectiveVoiceAnnouncementEnabled
         switch task.trigger {
         case .once(let date):
             triggerMode = 3
@@ -1053,6 +1079,7 @@ struct TaskEditorSheet: View {
         task.name = finalName
         task.trigger = trigger
         task.action = action
+        task.isVoiceAnnouncementEnabled = (actionTypeIndex == 2) ? false : isVoiceAnnouncementEnabled
         if case .countdown(let secs) = trigger {
             task.countdownRemainingSeconds = secs
         }

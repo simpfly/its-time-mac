@@ -92,6 +92,7 @@ struct QuickTaskCreateView: View {
     
     // 提醒方式（默认文本提示）
     @State private var actionKind: TaskActionKind = .textNotification
+    @State private var isVoiceAnnouncementEnabled: Bool = false
     @State private var isActionPickerExpanded: Bool = false
     @State private var hoveredActionKind: TaskActionKind? = nil
     
@@ -138,9 +139,12 @@ struct QuickTaskCreateView: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // 0. 顶部栏：提醒动作类型选择器（方案 B 替代静态“快捷创建”标题）+ 紧凑时间流动带
-            HStack(alignment: .center) {
+            // 0. 顶部栏：提醒动作类型选择器 + 语音播报图标开关 + 紧凑时间流动带
+            HStack(alignment: .center, spacing: 6) {
                 actionKindPicker
+                if actionKind != .playAudio {
+                    voiceAnnouncementToggleButton
+                }
                 Spacer()
                 CompactTimelineStripView()
                     .frame(width: timelineWidth)
@@ -335,6 +339,32 @@ struct QuickTaskCreateView: View {
         }
     }
     
+    // MARK: - 语音播报图标开关（紧跟在类型选择器右侧，高度 24pt 像素对齐）
+    private var voiceAnnouncementToggleButton: some View {
+        Button(action: {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isVoiceAnnouncementEnabled.toggle()
+            }
+        }) {
+            Image(systemName: isVoiceAnnouncementEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(isVoiceAnnouncementEnabled ? .accentColor : .secondary.opacity(0.75))
+                .frame(width: 28, height: 24)
+                .background(isVoiceAnnouncementEnabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            isVoiceAnnouncementEnabled ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12),
+                            lineWidth: 0.8
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .floatingTooltip(isVoiceAnnouncementEnabled ? "语音播报：开" : "语音播报：关")
+    }
+
     // MARK: - 提醒方式下拉选择器（像素级对齐，箭头展开/收起联动，绝对零挤压，选项必响应）
     private var actionKindPicker: some View {
         Button(action: {
@@ -1092,6 +1122,8 @@ struct QuickTaskCreateView: View {
             countdownTimeString = "25:00"
         }
         
+        isVoiceAnnouncementEnabled = task.effectiveVoiceAnnouncementEnabled
+        
         switch task.action {
         case .none:
             actionKind = .soundOnly
@@ -1113,6 +1145,7 @@ struct QuickTaskCreateView: View {
         taskTitle = ""
         parsedTimeResult = nil
         actionKind = .textNotification
+        isVoiceAnnouncementEnabled = false
         stopAudioPreview()
     }
     
@@ -1206,11 +1239,14 @@ struct QuickTaskCreateView: View {
             action = .openURL(urlString: targetURLString)
         }
         
+        let voiceEnabled = (actionKind == .playAudio) ? false : isVoiceAnnouncementEnabled
+        
         if let existing = editingTask {
             var updated = existing
             updated.name = finalName
             updated.trigger = trigger
             updated.action = action
+            updated.isVoiceAnnouncementEnabled = voiceEnabled
             if case .countdown(let totalSeconds) = trigger {
                 updated.countdownRemainingSeconds = totalSeconds
             }
@@ -1225,7 +1261,8 @@ struct QuickTaskCreateView: View {
                 isEnabled: true,
                 isPaused: false,
                 createdAt: Date(),
-                lastTriggeredAt: nil
+                lastTriggeredAt: nil,
+                isVoiceAnnouncementEnabled: voiceEnabled
             )
             scheduler.addTask(newTask)
         }
@@ -1233,6 +1270,7 @@ struct QuickTaskCreateView: View {
         taskTitle = ""
         parsedTimeResult = nil
         isShowingSuggestions = false
+        isVoiceAnnouncementEnabled = false
     }
     
     // MARK: - 任务标题输入与长文本处理

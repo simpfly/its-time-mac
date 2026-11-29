@@ -525,8 +525,8 @@ public final class ScreenTimeTrackerService: ObservableObject {
     // MARK: - 事件触发次数统计
     @discardableResult
     public func recordEventTrigger(for task: ScheduleTask) -> UUID? {
-        // 息屏、锁屏或系统休眠时绝不计入统计
-        guard !isScreenOrSessionLocked else { return nil }
+        // 息屏、锁屏、系统休眠或临时免打扰期间绝不计入统计
+        guard !isScreenOrSessionLocked && !AppPreferences.shared.isDndActive else { return nil }
         
         let now = Date()
         var event = todayRecord.eventTriggers[task.id] ?? EventTriggerRecord(
@@ -989,7 +989,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
         var totalSec: TimeInterval = 0
         var totalIdleSec: TimeInterval = 0
         var mergedApps: [String: AppUsageRecord] = [:]
-        var mergedEvents: [UUID: EventTriggerRecord] = [:]
+        var allEvents: [EventTriggerRecord] = []
         var allPastLogs: [PastEventLogItem] = []
         
         for r in records {
@@ -1010,19 +1010,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
                     mergedApps[bundleId] = app
                 }
             }
-            for (id, ev) in r.eventTriggers {
-                if var exist = mergedEvents[id] {
-                    exist.count += ev.count
-                    let mergedIgnored = exist.effectiveIgnoredCount + ev.effectiveIgnoredCount
-                    exist.ignoredCount = mergedIgnored > 0 ? mergedIgnored : nil
-                    if ev.lastTriggeredAt > exist.lastTriggeredAt {
-                        exist.lastTriggeredAt = ev.lastTriggeredAt
-                    }
-                    mergedEvents[id] = exist
-                } else {
-                    mergedEvents[id] = ev
-                }
-            }
+            allEvents.append(contentsOf: r.eventTriggers.values)
         }
         
         allPastLogs.sort { $0.timestamp < $1.timestamp }
@@ -1034,16 +1022,8 @@ public final class ScreenTimeTrackerService: ObservableObject {
             }
             return $0.bundleIdentifier < $1.bundleIdentifier
         }
-        let sortedEvents = mergedEvents.values.sorted {
-            if $0.count != $1.count {
-                return $0.count > $1.count
-            }
-            if $0.lastTriggeredAt != $1.lastTriggeredAt {
-                return $0.lastTriggeredAt > $1.lastTriggeredAt
-            }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-        let totalEventCount = mergedEvents.values.reduce(0) { $0 + $1.count }
+        let sortedEvents = EventTriggerRecord.mergeByTaskName(allEvents)
+        let totalEventCount = sortedEvents.reduce(0) { $0 + $1.count }
         
         return AggregatedScreenTimeStats(
             scope: scope,
@@ -1119,6 +1099,189 @@ public final class ScreenTimeTrackerService: ObservableObject {
             UserDefaults.standard.removeObject(forKey: storageKeyPrefix + dateStr)
             refreshStats()
         }
+    }
+    
+    // MARK: - 单条记录删除（按当前统计周期）
+    /// 获取指定统计周期内的全部日期字符串（不超过今日）
+    private func dateStrings(for scope: TimeScope, anchor: Date) -> [String] {
+        let now = Date()
+        let calendar = Calendar.current
+        switch scope {
+        case .day:
+            return [Self.dateFormatter.string(from: anchor)]
+        case .week:
+            var startOfWeek = anchor
+            var interval: TimeInterval = 0
+            _ = calendar.dateInterval(of: .weekOfYear, start: &startOfWeek, interval: &interval, for: anchor)
+            let endOfWeek = startOfWeek.addingTimeInterval(interval - 1)
+            return getDatesBetween(start: startOfWeek, end: min(endOfWeek, now))
+        case .month:
+            let comps = calendar.dateComponents([.year, .month], from: anchor)
+            let startOfMonth = calendar.date(from: comps) ?? anchor
+            guard let range = calendar.range(of: .day, in: .month, for: startOfMonth),
+                  let endOfMonth = calendar.date(byAdding: .day, value: range.count - 1, to: startOfMonth) else {
+                return [Self.dateFormatter.string(from: anchor)]
+            }
+            return getDatesBetween(start: startOfMonth, end: min(endOfMonth, now))
+        case .year:
+            let comps = calendar.dateComponents([.year], from: anchor)
+            let targetYear = comps.year ?? calendar.component(.year, from: now)
+            let startOfYear = calendar.date(from: comps) ?? anchor
+            let startOfNextYear = calendar.date(from: DateComponents(year: targetYear + 1, month: 1, day: 1)) ?? anchor
+            let endOfYear = calendar.date(byAdding: .day, value: -1, to: startOfNextYear) ?? anchor
+            return getDatesBetween(start: startOfYear, end: min(endOfYear, now))
+        }
+    }
+    
+    private func saveRecord(_ record: DailyScreenTimeRecord, for dateString: String) {
+        let fileURL = recordFileURL(for: dateString)
+        if let data = try? JSONEncoder().encode(record) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+        UserDefaults.standard.removeObject(forKey: storageKeyPrefix + dateString)
+    }
+    
+    /// 删除当前统计周期内指定应用的使用记录，并同步扣减对应活跃总时长
+    public func deleteAppUsage(bundleId: String) {
+        let dates = dateStrings(for: selectedScope, anchor: anchorDate)
+        var didChangeToday = false
+        
+        for dateStr in dates {
+            if dateStr == todayRecord.dateString {
+                if let removed = todayRecord.appUsages.removeValue(forKey: bundleId) {
+                    todayRecord.totalActiveSeconds = max(0, todayRecord.totalActiveSeconds - removed.durationSeconds)
+                    didChangeToday = true
+                }
+            } else if var record = loadRecord(for: dateStr),
+                      let removed = record.appUsages.removeValue(forKey: bundleId) {
+                record.totalActiveSeconds = max(0, record.totalActiveSeconds - removed.durationSeconds)
+                saveRecord(record, for: dateStr)
+            }
+        }
+        
+        if didChangeToday {
+            todayTotalSeconds = todayRecord.totalActiveSeconds
+            todaySortedApps = todayRecord.sortedApps
+            saveTodayRecord(force: true)
+        }
+        refreshStats()
+    }
+    
+    /// 删除当前统计周期内指定事件（按事件名称合并删除所有同名记录及流水日志）
+    public func deleteEventTrigger(taskName: String) {
+        let targetKey = EventTriggerRecord.normalizedKey(for: taskName)
+        deleteEventTriggers { record in
+            let prevTriggerCount = record.eventTriggers.count
+            record.eventTriggers = record.eventTriggers.filter {
+                EventTriggerRecord.normalizedKey(for: $0.value.taskName, fallbackId: $0.key) != targetKey
+            }
+            let prevLogCount = record.pastEventLogs?.count ?? 0
+            record.pastEventLogs?.removeAll(where: {
+                EventTriggerRecord.normalizedKey(for: $0.taskName, fallbackId: $0.taskId) == targetKey
+            })
+            return record.eventTriggers.count != prevTriggerCount || (record.pastEventLogs?.count ?? 0) != prevLogCount
+        }
+    }
+    
+    /// 删除当前统计周期内指定事件的触发记录及流水日志
+    public func deleteEventTrigger(taskId: UUID) {
+        deleteEventTriggers { record in
+            let removedSummary = record.eventTriggers.removeValue(forKey: taskId) != nil
+            let prevLogCount = record.pastEventLogs?.count ?? 0
+            record.pastEventLogs?.removeAll(where: { $0.taskId == taskId })
+            return removedSummary || (record.pastEventLogs?.count ?? 0) != prevLogCount
+        }
+    }
+    
+    private func deleteEventTriggers(mutating mutate: (inout DailyScreenTimeRecord) -> Bool) {
+        let dates = dateStrings(for: selectedScope, anchor: anchorDate)
+        var didChangeToday = false
+        
+        for dateStr in dates {
+            if dateStr == todayRecord.dateString {
+                if mutate(&todayRecord) {
+                    didChangeToday = true
+                }
+            } else if var record = loadRecord(for: dateStr) {
+                if mutate(&record) {
+                    saveRecord(record, for: dateStr)
+                }
+            }
+        }
+        
+        if didChangeToday {
+            todaySortedEventTriggers = todayRecord.sortedEventTriggers
+            todayTotalEventTriggerCount = todayRecord.totalEventTriggerCount
+            saveTodayRecord(force: true)
+        }
+        refreshStats()
+    }
+    
+    // MARK: - 日历热力图数据聚合
+    /// 获取指定应用近 N 周（以当前锚点日期所在周为终点）的每日使用时长热力图数据
+    public func appHeatmapData(bundleId: String, weeks: Int = 16) -> [HeatmapDayItem] {
+        buildHeatmapData(weeks: weeks) { record in
+            record.appUsages[bundleId]?.durationSeconds ?? 0
+        }
+    }
+    
+    /// 获取指定事件近 N 周的每日触发次数热力图数据（合并同名事件）
+    public func eventHeatmapData(taskName: String, weeks: Int = 16) -> [HeatmapDayItem] {
+        let targetKey = EventTriggerRecord.normalizedKey(for: taskName)
+        return buildHeatmapData(weeks: weeks) { record in
+            let sum = record.eventTriggers.values
+                .filter { EventTriggerRecord.normalizedKey(for: $0.taskName, fallbackId: $0.id) == targetKey }
+                .reduce(0) { $0 + $1.count }
+            return Double(sum)
+        }
+    }
+    
+    /// 获取指定事件近 N 周（以当前锚点日期所在周为终点）的每日触发次数热力图数据
+    public func eventHeatmapData(taskId: UUID, weeks: Int = 16) -> [HeatmapDayItem] {
+        buildHeatmapData(weeks: weeks) { record in
+            Double(record.eventTriggers[taskId]?.count ?? 0)
+        }
+    }
+    
+    private func buildHeatmapData(weeks: Int, valueForRecord: (DailyScreenTimeRecord) -> Double) -> [HeatmapDayItem] {
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: Date())
+        let clampedWeeks = max(1, weeks)
+        
+        // 以锚点日期所在周的最后一天（周六）为终点，确保每列严格为 7 天（日~六）
+        var startOfAnchorWeek = anchorDate
+        var interval: TimeInterval = 0
+        _ = calendar.dateInterval(of: .weekOfYear, start: &startOfAnchorWeek, interval: &interval, for: anchorDate)
+        let startOfAnchorWeekDay = calendar.startOfDay(for: startOfAnchorWeek)
+        
+        guard let startDate = calendar.date(byAdding: .day, value: -(clampedWeeks - 1) * 7, to: startOfAnchorWeekDay) else {
+            return []
+        }
+        
+        let totalDays = clampedWeeks * 7
+        var items: [HeatmapDayItem] = []
+        items.reserveCapacity(totalDays)
+        
+        for offset in 0..<totalDays {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: startDate) else { continue }
+            let dayStart = calendar.startOfDay(for: date)
+            let dateStr = Self.dateFormatter.string(from: dayStart)
+            let isFuture = dayStart > todayStart
+            
+            let value: Double
+            if isFuture {
+                value = 0
+            } else if dateStr == todayRecord.dateString {
+                value = valueForRecord(todayRecord)
+            } else if let record = loadRecord(for: dateStr) {
+                value = valueForRecord(record)
+            } else {
+                value = 0
+            }
+            
+            items.append(HeatmapDayItem(id: dateStr, date: dayStart, value: value, isFuture: isFuture))
+        }
+        return items
     }
     
     public func icon(for bundleId: String) -> NSImage {

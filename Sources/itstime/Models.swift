@@ -100,9 +100,15 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
     public var lastTriggeredAt: Date?
     /// 历史累计触发总次数
     public var triggerCount: Int? = 0
+    /// 是否在提醒触发时语音播报
+    public var isVoiceAnnouncementEnabled: Bool? = false
     
     public var effectiveTriggerCount: Int {
         triggerCount ?? 0
+    }
+    
+    public var effectiveVoiceAnnouncementEnabled: Bool {
+        isVoiceAnnouncementEnabled ?? false
     }
     
     public var countdownRemainingSeconds: Int?
@@ -116,7 +122,8 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
         isPaused: Bool = false,
         createdAt: Date = Date(),
         lastTriggeredAt: Date? = nil,
-        triggerCount: Int? = 0
+        triggerCount: Int? = 0,
+        isVoiceAnnouncementEnabled: Bool? = false
     ) {
         self.id = id
         self.name = name
@@ -127,6 +134,7 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
         self.createdAt = createdAt
         self.lastTriggeredAt = lastTriggeredAt
         self.triggerCount = triggerCount
+        self.isVoiceAnnouncementEnabled = isVoiceAnnouncementEnabled
         
         if case .countdown(let totalSeconds) = trigger {
             self.countdownRemainingSeconds = totalSeconds

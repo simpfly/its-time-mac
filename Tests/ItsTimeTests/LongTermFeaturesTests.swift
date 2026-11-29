@@ -84,6 +84,7 @@ final class LongTermFeaturesTests: XCTestCase {
         
         prefs.enableDndForOneHour()
         engine.onTick()
+        engine.executeAction(for: task)
         
         let updated = engine.tasks.first { $0.id == task.id }
         XCTAssertEqual(updated?.effectiveTriggerCount ?? 0, 0)
