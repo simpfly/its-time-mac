@@ -318,10 +318,17 @@
       flex-direction: column;
       justify-content: flex-start;
       transition: border-color 0.2s;
+      cursor: default;
     }
 
-    .feature-card:hover {
+    .feature-card:hover,
+    .feature-card:focus-within {
       border-color: var(--border-hover);
+    }
+
+    .feature-card:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 3px;
     }
 
     /* 复用实际 UI 的微型组件容器：直接融入卡片底色，无多余白底 */
@@ -417,12 +424,96 @@
     .ui-task-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
       color: #9ca3af;
+      transition: color 0.2s, background-color 0.2s, scale 0.14s ease-out;
     }
 
-    .feature-card:hover .ui-task-actions svg {
+    .feature-card:hover .ui-task-actions,
+    .feature-card:focus-within .ui-task-actions {
       color: var(--text-main);
+    }
+
+    .ui-task-actions.is-clicking {
+      scale: 0.82;
+      background-color: rgba(0, 0, 0, 0.06);
+    }
+
+    .ui-eq-bars {
+      display: none;
+      align-items: flex-end;
+      gap: 2px;
+      height: 11px;
+    }
+
+    .ui-eq-bar {
+      width: 2px;
+      height: 100%;
+      background: #0d9488;
+      border-radius: 1px;
+      transform-origin: bottom;
+      transform: scaleY(0.45);
+    }
+
+    .ui-task-row.is-playing .ui-play-icon {
+      display: none;
+    }
+
+    .ui-task-row.is-playing .ui-eq-bars {
+      display: inline-flex;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .ui-task-row.is-playing .ui-eq-bar:nth-child(1) {
+        animation: eqBounce 0.65s ease-in-out infinite alternate;
+      }
+      .ui-task-row.is-playing .ui-eq-bar:nth-child(2) {
+        animation: eqBounce 0.5s ease-in-out 0.15s infinite alternate;
+      }
+      .ui-task-row.is-playing .ui-eq-bar:nth-child(3) {
+        animation: eqBounce 0.7s ease-in-out 0.3s infinite alternate;
+      }
+    }
+
+    @keyframes eqBounce {
+      0% { transform: scaleY(0.28); }
+      100% { transform: scaleY(1); }
+    }
+
+    .ui-badge-pill {
+      transition: background-color 0.2s, color 0.2s;
+    }
+
+    .ui-task-row.is-playing .ui-badge-pill {
+      background: rgba(13, 148, 136, 0.16);
+      color: #0f766e;
+    }
+
+    .ui-audio-progress-track {
+      height: 2px;
+      width: 100%;
+      background: rgba(0, 0, 0, 0.05);
+      border-radius: 1px;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .ui-task-row.is-playing .ui-audio-progress-track {
+      opacity: 1;
+    }
+
+    .ui-audio-progress-fill {
+      height: 100%;
+      width: 100%;
+      background: #0d9488;
+      border-radius: 1px;
+      transform-origin: left;
+      transform: scaleX(0);
+      transition: transform 0.25s linear;
     }
 
     /* 真实 UI 2：App 实际快捷创建面板 */
@@ -438,29 +529,83 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
       background: rgba(0, 0, 0, 0.04);
       padding: 5px 7px 5px 10px;
       border-radius: 8px;
       font-size: 12px;
       color: var(--text-main);
+      min-height: 32px;
+      transition: box-shadow 0.2s ease, background-color 0.2s ease;
+    }
+
+    .ui-create-panel.is-typing .ui-input-box {
+      background: rgba(0, 113, 227, 0.05);
+      box-shadow: inset 0 0 0 1px rgba(0, 113, 227, 0.28);
     }
 
     .ui-input-content {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .ui-input-text {
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .ui-input-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .ui-parsed-chip {
+      font-size: 10px;
+      font-weight: 500;
+      color: #0071e3;
+      background: rgba(0, 113, 227, 0.1);
+      padding: 1.5px 6px;
+      border-radius: 4px;
+      opacity: 0;
+      translate: 0 3px;
+      transition: opacity 0.2s ease, translate 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .ui-parsed-chip.is-visible {
+      opacity: 1;
+      translate: 0 0;
+    }
+
+    .ui-parsed-chip.is-done {
+      color: #0d9488;
+      background: rgba(13, 148, 136, 0.12);
     }
 
     .ui-input-cursor {
       width: 1.5px;
       height: 13px;
       background: #0071e3;
-      animation: cursorBlink 1s infinite;
-      animation-play-state: paused;
+      flex-shrink: 0;
     }
 
-    .feature-card:hover .ui-input-cursor {
-      animation-play-state: running;
+    @media (prefers-reduced-motion: no-preference) {
+      .ui-input-cursor {
+        animation: cursorBlink 1s infinite;
+        animation-play-state: paused;
+      }
+
+      .feature-card:hover .ui-input-cursor,
+      .feature-card:focus-within .ui-input-cursor,
+      .ui-create-panel.is-typing .ui-input-cursor {
+        animation-play-state: running;
+      }
     }
 
     @keyframes cursorBlink {
@@ -478,11 +623,20 @@
       justify-content: center;
       color: #ffffff;
       flex-shrink: 0;
-      transition: transform 0.15s ease;
+      transition: scale 0.15s ease, background-color 0.2s ease;
     }
 
-    .feature-card:hover .ui-submit-btn {
-      transform: scale(1.06);
+    .feature-card:hover .ui-submit-btn,
+    .feature-card:focus-within .ui-submit-btn {
+      scale: 1.06;
+    }
+
+    .ui-submit-btn.is-pressed {
+      scale: 0.88 !important;
+    }
+
+    .ui-submit-btn.is-submitted {
+      background: #34c759;
     }
 
     .ui-modes-group {
@@ -515,7 +669,7 @@
       width: 100%;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
       user-select: none;
     }
 
@@ -525,6 +679,18 @@
       align-items: center;
       font-size: 11px;
       font-variant-numeric: tabular-nums;
+    }
+
+    .ui-strip-labels span {
+      transition: opacity 0.25s ease, scale 0.25s ease;
+    }
+
+    .ui-strip-labels span.is-dim {
+      opacity: 0.45;
+    }
+
+    .ui-strip-labels span.is-active {
+      scale: 1.08;
     }
 
     .ui-label-blue { color: #0071e3; font-weight: 600; }
@@ -539,22 +705,67 @@
       margin: 0 4px;
     }
 
+    .ui-strip-progress {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #0071e3, #0d9488 55%, #7c3aed);
+      border-radius: 1px;
+      transform-origin: left;
+      transform: scaleX(0);
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     .ui-strip-point {
       width: 7px;
       height: 7px;
       border-radius: 50%;
       position: absolute;
       top: -2.5px;
-      transition: transform 0.2s ease;
+      scale: 1;
+      transition: scale 0.25s ease, box-shadow 0.25s ease;
     }
 
-    .feature-card:hover .ui-strip-point {
-      transform: scale(1.25);
+    .ui-strip-point.is-active {
+      scale: 1.38;
     }
 
     .ui-strip-point.pt-blue { left: 0%; background: #0071e3; }
+    .ui-strip-point.pt-blue.is-active { box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.2); }
     .ui-strip-point.pt-teal { left: 52%; background: #0d9488; }
-    .ui-strip-point.pt-purple { left: 100%; transform: translateX(-100%); background: #7c3aed; }
+    .ui-strip-point.pt-teal.is-active { box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2); }
+    .ui-strip-point.pt-purple { left: 100%; translate: -100% 0; background: #7c3aed; }
+    .ui-strip-point.pt-purple.is-active { box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2); }
+
+    .ui-strip-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-sub);
+      min-height: 16px;
+      opacity: 0.78;
+      transition: opacity 0.2s ease, color 0.2s ease;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ui-strip-status.is-highlighted {
+      opacity: 1;
+      color: var(--text-main);
+    }
+
+    .ui-strip-status-dot {
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #0071e3;
+      margin-right: 5px;
+      vertical-align: middle;
+      transition: background-color 0.2s ease;
+    }
 
     .feature-title {
       font-size: 18px;
@@ -694,15 +905,15 @@
     <section class="features container">
       <div class="features-grid">
         <!-- 卡片 1：复用 App 真实任务卡片行 -->
-        <div class="feature-card">
+        <div class="feature-card" id="featureCardAudio" tabindex="0">
           <div class="card-visual">
-            <div class="ui-task-row">
+            <div class="ui-task-row" id="uiTaskRow">
               <div class="ui-task-header">
                 <div class="ui-task-title-group">
                   <span class="ui-task-name">做眼保健操</span>
-                  <span class="ui-badge-pill">
+                  <span class="ui-badge-pill" id="uiTaskBadge">
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
-                    循环 下次 15:27
+                    <span id="uiTaskBadgeText">循环 下次 15:27</span>
                   </span>
                 </div>
                 <div class="ui-toggle-switch">
@@ -718,9 +929,17 @@
                     眼保健操.mp3
                   </span>
                 </div>
-                <div class="ui-task-actions">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <div class="ui-task-actions" id="uiTaskActions">
+                  <svg class="ui-play-icon" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                  <span class="ui-eq-bars" aria-hidden="true">
+                    <span class="ui-eq-bar"></span>
+                    <span class="ui-eq-bar"></span>
+                    <span class="ui-eq-bar"></span>
+                  </span>
                 </div>
+              </div>
+              <div class="ui-audio-progress-track" aria-hidden="true">
+                <div class="ui-audio-progress-fill" id="uiAudioProgress"></div>
               </div>
             </div>
           </div>
@@ -731,16 +950,19 @@
         </div>
 
         <!-- 卡片 2：复用 App 真实快速创建输入栏 -->
-        <div class="feature-card">
+        <div class="feature-card" id="featureCardQuickCreate" tabindex="0">
           <div class="card-visual">
-            <div class="ui-create-panel">
+            <div class="ui-create-panel" id="uiCreatePanel">
               <div class="ui-input-box">
                 <div class="ui-input-content">
-                  <span>半小时后提醒我</span>
+                  <span class="ui-input-text" id="uiInputText">半小时后提醒我</span>
                   <span class="ui-input-cursor"></span>
                 </div>
-                <div class="ui-submit-btn">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <div class="ui-input-right">
+                  <span class="ui-parsed-chip" id="uiParsedChip">→ 15:28</span>
+                  <div class="ui-submit-btn" id="uiSubmitBtn">
+                    <svg id="uiSubmitIcon" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                  </div>
                 </div>
               </div>
               <div class="ui-modes-group">
@@ -760,18 +982,23 @@
         </div>
 
         <!-- 卡片 3：复用 App 真实右上角流式时间轴标尺 -->
-        <div class="feature-card">
+        <div class="feature-card" id="featureCardTimeline" tabindex="0">
           <div class="card-visual">
-            <div class="ui-strip-panel">
+            <div class="ui-strip-panel" id="uiStripPanel">
               <div class="ui-strip-labels">
-                <span class="ui-label-blue">14:58</span>
-                <span class="ui-label-teal">15:27</span>
-                <span class="ui-label-purple">16:00</span>
+                <span class="ui-label-blue" id="uiStripLabel0">14:58</span>
+                <span class="ui-label-teal" id="uiStripLabel1">15:27</span>
+                <span class="ui-label-purple" id="uiStripLabel2">16:00</span>
               </div>
               <div class="ui-strip-track">
-                <div class="ui-strip-point pt-blue"></div>
-                <div class="ui-strip-point pt-teal"></div>
-                <div class="ui-strip-point pt-purple"></div>
+                <div class="ui-strip-progress" id="uiStripProgress"></div>
+                <div class="ui-strip-point pt-blue" id="uiStripPoint0"></div>
+                <div class="ui-strip-point pt-teal" id="uiStripPoint1"></div>
+                <div class="ui-strip-point pt-purple" id="uiStripPoint2"></div>
+              </div>
+              <div class="ui-strip-status" id="uiStripStatus">
+                <span><span class="ui-strip-status-dot" id="uiStripStatusDot"></span><span id="uiStripStatusText">当前 14:58 · 今日剩余 2 项</span></span>
+                <span id="uiStripRemain">29m 后</span>
               </div>
             </div>
           </div>
@@ -856,6 +1083,253 @@
         .catch(() => {});
     }
     fetchGitHubStars();
+
+    // 底部卖点卡片：悬浮 / 键盘聚焦模拟真实操作
+    (function initFeatureSimulations() {
+      const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      function bindCardSimulation(card, { onStart, onReset }) {
+        if (!card) return;
+        let active = false;
+        let timers = [];
+
+        const schedule = (fn, delay) => {
+          const id = setTimeout(fn, delay);
+          timers.push(id);
+          return id;
+        };
+
+        const clearTimers = () => {
+          timers.forEach(clearTimeout);
+          timers = [];
+        };
+
+        const start = () => {
+          if (active) return;
+          active = true;
+          onStart({ schedule, clearTimers, isReduced: reducedMotionQuery.matches, isActive: () => active });
+        };
+
+        const reset = () => {
+          if (!active) return;
+          active = false;
+          clearTimers();
+          onReset();
+        };
+
+        card.addEventListener('mouseenter', start);
+        card.addEventListener('focusin', start);
+        card.addEventListener('mouseleave', () => {
+          if (!card.contains(document.activeElement)) reset();
+        });
+        card.addEventListener('focusout', (event) => {
+          if (!card.contains(event.relatedTarget) && !card.matches(':hover')) reset();
+        });
+      }
+
+      // 卡片 1：模拟点击试听 / 到点自动播放完整音频
+      const taskRow = document.getElementById('uiTaskRow');
+      const taskActions = document.getElementById('uiTaskActions');
+      const taskBadgeText = document.getElementById('uiTaskBadgeText');
+      const audioProgress = document.getElementById('uiAudioProgress');
+
+      bindCardSimulation(document.getElementById('featureCardAudio'), {
+        onStart({ schedule, isReduced, isActive }) {
+          if (!taskRow || !taskActions || !taskBadgeText || !audioProgress) return;
+          if (isReduced) {
+            taskRow.classList.add('is-playing');
+            taskBadgeText.textContent = '正在播放 · 00:08';
+            audioProgress.style.transform = 'scaleX(0.45)';
+            return;
+          }
+
+          const runCycle = () => {
+            if (!isActive()) return;
+            taskRow.classList.remove('is-playing');
+            taskBadgeText.textContent = '循环 下次 15:27';
+            audioProgress.style.transition = 'none';
+            audioProgress.style.transform = 'scaleX(0)';
+
+            schedule(() => {
+              taskActions.classList.add('is-clicking');
+            }, 120);
+
+            schedule(() => {
+              taskActions.classList.remove('is-clicking');
+              taskRow.classList.add('is-playing');
+              taskBadgeText.textContent = '正在播放 · 00:00';
+              audioProgress.style.transition = 'transform 4.6s linear';
+              audioProgress.style.transform = 'scaleX(1)';
+            }, 260);
+
+            for (let sec = 1; sec <= 4; sec++) {
+              schedule(() => {
+                taskBadgeText.textContent = `正在播放 · 00:0${sec}`;
+              }, 260 + sec * 1000);
+            }
+
+            schedule(runCycle, 5100);
+          };
+
+          runCycle();
+        },
+        onReset() {
+          if (!taskRow || !taskActions || !taskBadgeText || !audioProgress) return;
+          taskActions.classList.remove('is-clicking');
+          taskRow.classList.remove('is-playing');
+          taskBadgeText.textContent = '循环 下次 15:27';
+          audioProgress.style.transition = 'none';
+          audioProgress.style.transform = 'scaleX(0)';
+        }
+      });
+
+      // 卡片 2：模拟自然语言逐字输入 -> 识别时间 -> 回车启动
+      const createPanel = document.getElementById('uiCreatePanel');
+      const inputText = document.getElementById('uiInputText');
+      const parsedChip = document.getElementById('uiParsedChip');
+      const submitBtn = document.getElementById('uiSubmitBtn');
+      const submitIcon = document.getElementById('uiSubmitIcon');
+      const playSvg = '<polygon points="5 3 19 12 5 21 5 3"></polygon>';
+      const checkSvg = '<polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline>';
+      const phrase = '半小时后提醒我';
+
+      bindCardSimulation(document.getElementById('featureCardQuickCreate'), {
+        onStart({ schedule, isReduced, isActive }) {
+          if (!createPanel || !inputText || !parsedChip || !submitBtn || !submitIcon) return;
+          if (isReduced) {
+            inputText.textContent = phrase;
+            parsedChip.textContent = '已启动 · 15:28';
+            parsedChip.classList.add('is-visible', 'is-done');
+            submitBtn.classList.add('is-submitted');
+            submitIcon.innerHTML = checkSvg;
+            return;
+          }
+
+          const runCycle = () => {
+            if (!isActive()) return;
+            createPanel.classList.add('is-typing');
+            inputText.textContent = '';
+            parsedChip.textContent = '→ 15:28';
+            parsedChip.classList.remove('is-visible', 'is-done');
+            submitBtn.classList.remove('is-pressed', 'is-submitted');
+            submitIcon.innerHTML = playSvg;
+
+            const charDelay = 95;
+            for (let i = 1; i <= phrase.length; i++) {
+              schedule(() => {
+                inputText.textContent = phrase.slice(0, i);
+                if (i === 4) {
+                  parsedChip.classList.add('is-visible');
+                }
+              }, i * charDelay);
+            }
+
+            const typedAt = phrase.length * charDelay;
+            schedule(() => {
+              submitBtn.classList.add('is-pressed');
+            }, typedAt + 280);
+
+            schedule(() => {
+              submitBtn.classList.remove('is-pressed');
+              submitBtn.classList.add('is-submitted');
+              submitIcon.innerHTML = checkSvg;
+              parsedChip.textContent = '已启动';
+              parsedChip.classList.add('is-done');
+              createPanel.classList.remove('is-typing');
+            }, typedAt + 430);
+
+            schedule(runCycle, typedAt + 2200);
+          };
+
+          runCycle();
+        },
+        onReset() {
+          if (!createPanel || !inputText || !parsedChip || !submitBtn || !submitIcon) return;
+          createPanel.classList.remove('is-typing');
+          inputText.textContent = phrase;
+          parsedChip.textContent = '→ 15:28';
+          parsedChip.classList.remove('is-visible', 'is-done');
+          submitBtn.classList.remove('is-pressed', 'is-submitted');
+          submitIcon.innerHTML = playSvg;
+        }
+      });
+
+      // 卡片 3：模拟菜单栏时间轴进度推进与排期节点轮播高亮
+      const stripProgress = document.getElementById('uiStripProgress');
+      const stripStatus = document.getElementById('uiStripStatus');
+      const stripStatusDot = document.getElementById('uiStripStatusDot');
+      const stripStatusText = document.getElementById('uiStripStatusText');
+      const stripRemain = document.getElementById('uiStripRemain');
+      const stripLabels = [
+        document.getElementById('uiStripLabel0'),
+        document.getElementById('uiStripLabel1'),
+        document.getElementById('uiStripLabel2')
+      ];
+      const stripPoints = [
+        document.getElementById('uiStripPoint0'),
+        document.getElementById('uiStripPoint1'),
+        document.getElementById('uiStripPoint2')
+      ];
+
+      const stripSteps = [
+        { progress: 0.04, color: '#0071e3', text: '当前 14:58 · 今日剩余 2 项', remain: '29m 后' },
+        { progress: 0.52, color: '#0d9488', text: '15:27 · 做眼保健操', remain: '即将开始' },
+        { progress: 1.0, color: '#7c3aed', text: '16:00 · 喝杯水', remain: '最后 1 项' }
+      ];
+
+      const applyStripStep = (idx) => {
+        const step = stripSteps[idx];
+        if (!step || !stripProgress || !stripStatus || !stripStatusDot || !stripStatusText || !stripRemain) return;
+        stripProgress.style.transform = `scaleX(${step.progress})`;
+        stripStatus.classList.add('is-highlighted');
+        stripStatusDot.style.backgroundColor = step.color;
+        stripStatusText.textContent = step.text;
+        stripRemain.textContent = step.remain;
+        stripLabels.forEach((el, i) => {
+          if (!el) return;
+          el.classList.toggle('is-active', i === idx);
+          el.classList.toggle('is-dim', i !== idx);
+        });
+        stripPoints.forEach((el, i) => {
+          if (!el) return;
+          el.classList.toggle('is-active', i === idx);
+        });
+      };
+
+      bindCardSimulation(document.getElementById('featureCardTimeline'), {
+        onStart({ schedule, isReduced, isActive }) {
+          if (isReduced) {
+            if (stripProgress) stripProgress.style.transition = 'none';
+            applyStripStep(1);
+            return;
+          }
+
+          if (stripProgress) {
+            stripProgress.style.transition = 'transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)';
+          }
+
+          let stepIdx = 1;
+          const runCycle = () => {
+            if (!isActive()) return;
+            applyStripStep(stepIdx);
+            stepIdx = (stepIdx + 1) % stripSteps.length;
+            schedule(runCycle, 1650);
+          };
+
+          schedule(runCycle, 100);
+        },
+        onReset() {
+          if (!stripProgress || !stripStatus || !stripStatusDot || !stripStatusText || !stripRemain) return;
+          stripProgress.style.transform = 'scaleX(0)';
+          stripStatus.classList.remove('is-highlighted');
+          stripStatusDot.style.backgroundColor = '#0071e3';
+          stripStatusText.textContent = '当前 14:58 · 今日剩余 2 项';
+          stripRemain.textContent = '29m 后';
+          stripLabels.forEach(el => el && el.classList.remove('is-active', 'is-dim'));
+          stripPoints.forEach(el => el && el.classList.remove('is-active'));
+        }
+      });
+    })();
   </script>
 </body>
 </html>
