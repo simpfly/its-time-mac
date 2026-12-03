@@ -89,11 +89,28 @@ struct MenuBarView: View {
                             
                             // Section 4: 计划任务列表
                             if !regularPlannedTasks.isEmpty {
-                                SectionHeaderView(icon: "list.bullet.rectangle", title: "计划", count: regularPlannedTasks.count, accentColor: .secondary)
-                                LazyVStack(spacing: 8) {
-                                    ForEach(regularPlannedTasks) { task in
-                                        taskCard(task, isSpotlight: false)
+                                PlannedTasksSectionView(
+                                    tasks: regularPlannedTasks,
+                                    onToggleEnabled: { scheduler.toggleTaskEnabled(id: $0.id) },
+                                    onExecuteNow: { scheduler.executeAction(for: $0, isManualTest: true) },
+                                    onEdit: { editingTask = $0 },
+                                    onDelete: { scheduler.deleteTask(byId: $0.id) },
+                                    onSyncToCalendar: { task in
+                                        if EventKitService.shared.exportToCalendar(task: task) {
+                                            showToast("已添加到日历")
+                                        } else {
+                                            showingCalendarSync = true
+                                        }
+                                    },
+                                    onSyncToReminders: { task in
+                                        if EventKitService.shared.exportToReminders(task: task) {
+                                            showToast("已添加到提醒事项")
+                                        } else {
+                                            showingCalendarSync = true
+                                        }
                                     }
+                                ) { task in
+                                    taskCard(task, isSpotlight: false)
                                 }
                             } else if activeCountdownTasks.isEmpty && scheduler.tasks.isEmpty {
                                 emptyStateView

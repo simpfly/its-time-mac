@@ -1,17 +1,25 @@
 import SwiftUI
 
 // MARK: - 清晰优雅的区域标题组件 (SectionHeaderView)
-public struct SectionHeaderView: View {
+public struct SectionHeaderView<Trailing: View>: View {
     public let icon: String
     public let title: String
     public var count: Int? = nil
     public var accentColor: Color = .secondary
+    private let trailing: Trailing
     
-    public init(icon: String, title: String, count: Int? = nil, accentColor: Color = .secondary) {
+    public init(
+        icon: String,
+        title: String,
+        count: Int? = nil,
+        accentColor: Color = .secondary,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
         self.icon = icon
         self.title = title
         self.count = count
         self.accentColor = accentColor
+        self.trailing = trailing()
     }
     
     public var body: some View {
@@ -37,8 +45,18 @@ public struct SectionHeaderView: View {
             }
             
             Spacer()
+            
+            trailing
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 4)
+    }
+}
+
+public extension SectionHeaderView where Trailing == EmptyView {
+    init(icon: String, title: String, count: Int? = nil, accentColor: Color = .secondary) {
+        self.init(icon: icon, title: title, count: count, accentColor: accentColor) {
+            EmptyView()
+        }
     }
 }

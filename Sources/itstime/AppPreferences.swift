@@ -18,6 +18,14 @@ public enum AvoidanceBehavior: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 计划任务列表展示模式
+public enum PlannedTasksViewMode: String, Codable, CaseIterable, Identifiable {
+    case card = "card"
+    case agendaList = "agendaList"
+    
+    public var id: String { rawValue }
+}
+
 /// 全局轻量偏好设置中心
 @MainActor
 public final class AppPreferences: ObservableObject {
@@ -27,7 +35,10 @@ public final class AppPreferences: ObservableObject {
         static let audioPreAlertSeconds = "ItsTime_Pref_AudioPreAlertSeconds"
         static let avoidanceEnabled = "ItsTime_Pref_AvoidanceEnabled"
         static let avoidanceBehavior = "ItsTime_Pref_AvoidanceBehavior"
+        static let skipWhenScreenInactive = "ItsTime_Pref_SkipWhenScreenInactive"
+        static let firstWeekday = "ItsTime_Pref_FirstWeekday"
         static let dndUntil = "ItsTime_Pref_DndUntil"
+        static let plannedTasksViewMode = "ItsTime_Pref_PlannedTasksViewMode"
     }
     
     /// 音频任务触发前预告时长（秒）：0 表示关闭预告，支持 3 / 5 / 10 秒
@@ -51,6 +62,27 @@ public final class AppPreferences: ObservableObject {
         }
     }
     
+    /// 屏幕未活跃（息屏/锁屏或长时间无操作）时是否跳过提醒（默认开启）
+    @Published public var skipWhenScreenInactive: Bool {
+        didSet {
+            UserDefaults.standard.set(skipWhenScreenInactive, forKey: Keys.skipWhenScreenInactive)
+        }
+    }
+    
+    /// 每周第一天（遵循 Calendar.firstWeekday 约定：1 = 周日，2 = 周一，默认周一）
+    @Published public var firstWeekday: Int {
+        didSet {
+            UserDefaults.standard.set(firstWeekday, forKey: Keys.firstWeekday)
+        }
+    }
+    
+    /// 应用了用户“每周第一天”偏好的日历实例
+    public var configuredCalendar: Calendar {
+        var cal = Calendar.current
+        cal.firstWeekday = firstWeekday
+        return cal
+    }
+    
     /// 临时免打扰截止时间（nil 表示未开启或已过期）
     @Published public var dndUntil: Date? {
         didSet {
@@ -65,6 +97,13 @@ public final class AppPreferences: ObservableObject {
     public var isDndActive: Bool {
         guard let until = dndUntil else { return false }
         return until > Date()
+    }
+    
+    /// 计划任务视图模式（默认卡片视图，可切换为紧凑日程列表）
+    @Published public var plannedTasksViewMode: PlannedTasksViewMode {
+        didSet {
+            UserDefaults.standard.set(plannedTasksViewMode.rawValue, forKey: Keys.plannedTasksViewMode)
+        }
     }
     
     public init() {
@@ -84,12 +123,32 @@ public final class AppPreferences: ObservableObject {
             self.avoidanceBehavior = .skip
         }
         
+        if defaults.object(forKey: Keys.skipWhenScreenInactive) != nil {
+            self.skipWhenScreenInactive = defaults.bool(forKey: Keys.skipWhenScreenInactive)
+        } else {
+            self.skipWhenScreenInactive = true
+        }
+        
+        if defaults.object(forKey: Keys.firstWeekday) != nil {
+            let saved = defaults.integer(forKey: Keys.firstWeekday)
+            self.firstWeekday = (saved == 1 || saved == 2) ? saved : 2
+        } else {
+            self.firstWeekday = 2
+        }
+        
         if defaults.object(forKey: Keys.dndUntil) != nil {
             let ts = defaults.double(forKey: Keys.dndUntil)
             let date = Date(timeIntervalSince1970: ts)
             self.dndUntil = date > Date() ? date : nil
         } else {
             self.dndUntil = nil
+        }
+        
+        if let raw = defaults.string(forKey: Keys.plannedTasksViewMode),
+           let mode = PlannedTasksViewMode(rawValue: raw) {
+            self.plannedTasksViewMode = mode
+        } else {
+            self.plannedTasksViewMode = .card
         }
     }
     

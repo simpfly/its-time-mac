@@ -272,4 +272,40 @@ final class SleepWakeGuardTests: XCTestCase {
         // 发送屏幕亮屏通知
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
     }
+
+    // MARK: - 打开链接任务预告倒计时与跳过测试
+    func testOpenURLPreAlertCountdownAndSkip() {
+        var linkTask = ScheduleTask(
+            name: "打开日报",
+            trigger: .countdown(totalSeconds: 7),
+            action: .openURL(urlString: "example.com/daily"),
+            isEnabled: true
+        )
+        linkTask.countdownRemainingSeconds = 7
+        engine.tasks = [linkTask]
+
+        // Tick 1: 余6秒，不触发预告
+        engine.onTick()
+        XCTAssertNil(engine.pendingAudioAlert, "尚余6秒，不应触发链接预告")
+
+        // Tick 2: 余5秒，启动预告倒计时
+        engine.onTick()
+        XCTAssertEqual(engine.pendingAudioAlert?.seconds, 5)
+        XCTAssertEqual(
+            AudioPreAlertHUD.shared.currentAlert?.kind,
+            .openURL(urlString: "https://example.com/daily"),
+            "HUD 应展示清洗后的打开链接预告类型"
+        )
+
+        // Tick 3: 倒数至4秒
+        engine.onTick()
+        XCTAssertEqual(engine.pendingAudioAlert?.seconds, 4)
+        XCTAssertEqual(engine.tasks.first?.effectiveTriggerCount, 0, "倒数未结束前不应打开链接")
+
+        // 点击「不打开」跳过本次
+        engine.skipAudioPreAlert()
+        XCTAssertNil(engine.pendingAudioAlert)
+        XCTAssertNil(AudioPreAlertHUD.shared.currentAlert)
+        XCTAssertEqual(engine.tasks.first?.effectiveTriggerCount, 1, "跳过应记录一次已忽略触发")
+    }
 }

@@ -1,12 +1,34 @@
 import SwiftUI
 import AppKit
 
-// MARK: - 音频预告信息
+// MARK: - 预告动作类型
+public enum PreAlertKind: Equatable {
+    case audio(name: String)
+    case openURL(urlString: String)
+}
+
+// MARK: - 触发预告信息
 public struct AudioPreAlertInfo: Equatable {
     public let taskId: UUID
     public let taskName: String
-    public let audioName: String
+    public let kind: PreAlertKind
     public var secondsRemaining: Int
+    public let totalSeconds: Int
+
+    public init(
+        taskId: UUID,
+        taskName: String,
+        audioName: String = "",
+        kind: PreAlertKind? = nil,
+        secondsRemaining: Int,
+        totalSeconds: Int = 5
+    ) {
+        self.taskId = taskId
+        self.taskName = taskName
+        self.kind = kind ?? .audio(name: audioName)
+        self.secondsRemaining = secondsRemaining
+        self.totalSeconds = max(1, totalSeconds)
+    }
 }
 
 @MainActor
@@ -119,12 +141,30 @@ public final class AudioPreAlertHUD: ObservableObject {
     }
 }
 
-// MARK: - 音频预告弹窗卡片视图（复用文本通知 UI 规范）
+// MARK: - 触发预告弹窗卡片视图（复用文本通知 UI 规范）
 struct AudioPreAlertCardView: View {
     @ObservedObject var hud = AudioPreAlertHUD.shared
     
     var body: some View {
         if let alert = hud.currentAlert {
+            let isLink: Bool = {
+                if case .openURL = alert.kind { return true }
+                return false
+            }()
+            let accentColor: Color = isLink ? .blue : .orange
+            let subtitleText: String = {
+                switch alert.kind {
+                case .audio(let name):
+                    let audioTitle = name.isEmpty ? "本地音频" : name
+                    return "即将播放: \(audioTitle)"
+                case .openURL(let urlString):
+                    return "即将打开: \(urlString)"
+                }
+            }()
+            let skipTitle = isLink ? "不打开" : "不播放"
+            let actionIcon = isLink ? "safari" : "play.fill"
+            let actionTitle = isLink ? "立即打开" : "立即播放"
+            
             VStack(spacing: 12) {
                 // 顶排靠左：与主程序一致的品牌图标 + It's Time
                 HStack {
@@ -132,10 +172,14 @@ struct AudioPreAlertCardView: View {
                         .fixedSize()
                     Spacer()
                     // 右上角：圆环倒计时
-                    CountdownRingView(secondsRemaining: alert.secondsRemaining, total: 5)
+                    CountdownRingView(
+                        secondsRemaining: alert.secondsRemaining,
+                        total: alert.totalSeconds,
+                        accentColor: accentColor
+                    )
                 }
                 
-                // 中排：事项标题与即将播放提示
+                // 中排：事项标题与即将执行提示
                 VStack(spacing: 4) {
                     Text(alert.taskName)
                         .font(.system(size: alert.taskName.count > 20 ? 15 : 17, weight: .medium))
@@ -145,22 +189,22 @@ struct AudioPreAlertCardView: View {
                         .frame(maxWidth: .infinity)
                         .fixedSize(horizontal: false, vertical: true)
                     
-                    let audioTitle = alert.audioName.isEmpty ? "本地音频" : alert.audioName
-                    Text("即将播放: \(audioTitle)")
+                    Text(subtitleText)
                         .font(.system(size: 11, weight: .regular))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 2)
                 
-                // 底部操作区：醒目的【不播放】与【立即播放】
+                // 底部操作区：醒目的【跳过】与【立即执行】
                 HStack(spacing: 12) {
                     Button(action: {
                         SchedulerEngine.shared.skipAudioPreAlert()
                     }) {
-                        Text("不播放")
+                        Text(skipTitle)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.secondary)
                             .padding(.horizontal, 16)
@@ -175,15 +219,15 @@ struct AudioPreAlertCardView: View {
                         SchedulerEngine.shared.playAudioImmediatelyFromPreAlert()
                     }) {
                         HStack(spacing: 4) {
-                            Image(systemName: "play.fill")
+                            Image(systemName: actionIcon)
                                 .font(.system(size: 9))
-                            Text("立即播放")
+                            Text(actionTitle)
                                 .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundColor(.white)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 6)
-                        .background(Color.orange)
+                        .background(accentColor)
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -193,7 +237,7 @@ struct AudioPreAlertCardView: View {
             }
             .padding(16)
             .frame(width: 296, height: 152)
-            .glassHUD(cornerRadius: 16, accentColor: .orange)
+            .glassHUD(cornerRadius: 16, accentColor: accentColor)
         } else {
             EmptyView()
         }
@@ -204,6 +248,7 @@ struct AudioPreAlertCardView: View {
 struct CountdownRingView: View {
     let secondsRemaining: Int
     let total: Int
+    var accentColor: Color = .orange
 
     private var progress: Double {
         guard total > 0 else { return 0 }
@@ -214,12 +259,12 @@ struct CountdownRingView: View {
         ZStack {
             // 底层轨道
             Circle()
-                .stroke(Color.orange.opacity(0.15), lineWidth: 3)
+                .stroke(accentColor.opacity(0.15), lineWidth: 3)
 
             // 进度弧（从顶部顺时针缩短）
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(Color.orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.linear(duration: 0.9), value: progress)
 
@@ -227,7 +272,7 @@ struct CountdownRingView: View {
             Text("\(secondsRemaining)")
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundColor(.orange)
+                .foregroundColor(accentColor)
         }
         .frame(width: 30, height: 30)
     }

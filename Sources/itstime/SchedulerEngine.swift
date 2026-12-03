@@ -210,6 +210,18 @@ public final class SchedulerEngine: ObservableObject {
                         changed = true
                     }
                 }
+            case .weekly(let weekdays, let hour, let minute):
+                let currentWeekday = calendar.component(.weekday, from: now)
+                if weekdays.contains(currentWeekday) {
+                    var comps = calendar.dateComponents([.year, .month, .day], from: now)
+                    comps.hour = hour
+                    comps.minute = minute
+                    comps.second = 0
+                    if let targetDate = calendar.date(from: comps), targetDate < now.addingTimeInterval(-15) {
+                        tasks[index].lastTriggeredAt = now
+                        changed = true
+                    }
+                }
             case .interval(let intervalSeconds):
                 let last = tasks[index].lastTriggeredAt ?? tasks[index].createdAt
                 let elapsed = now.timeIntervalSince(last)
@@ -361,6 +373,32 @@ public final class SchedulerEngine: ObservableObject {
         }
         
         self.tasks = loaded
+        backfillMissingURLTitles(for: loaded)
+    }
+
+    private func backfillMissingURLTitles(for tasksToCheck: [ScheduleTask]) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        for task in tasksToCheck {
+            guard case .openURL(let urlString) = task.action,
+                  task.urlTitle == nil || task.urlTitle?.isEmpty == true else {
+                continue
+            }
+            let taskID = task.id
+            Task {
+                guard let fetched = await LinkMetadataService.shared.fetchTitle(for: urlString) else { return }
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          let index = self.tasks.firstIndex(where: { $0.id == taskID }),
+                          case .openURL(let currentURL) = self.tasks[index].action,
+                          currentURL == urlString,
+                          self.tasks[index].urlTitle == nil || self.tasks[index].urlTitle?.isEmpty == true else {
+                        return
+                    }
+                    self.tasks[index].urlTitle = fetched
+                    self.saveTasks()
+                }
+            }
+        }
     }
     
     private func saveTasks() {
@@ -456,17 +494,8 @@ public final class SchedulerEngine: ObservableObject {
             } else {
                 // 更新预告 HUD 倒数秒数
                 self.pendingAudioAlert = alert
-                var audioName = ""
-                if case .playLocalAudio(_, let name, _, _, _) = alert.task.action {
-                    audioName = name
-                }
                 AudioPreAlertHUD.shared.update(
-                    alert: AudioPreAlertInfo(
-                        taskId: alert.task.id,
-                        taskName: alert.task.name,
-                        audioName: audioName,
-                        secondsRemaining: alert.seconds
-                    )
+                    alert: makePreAlertInfo(for: alert.task, secondsRemaining: alert.seconds)
                 )
             }
         }
@@ -496,11 +525,15 @@ public final class SchedulerEngine: ObservableObject {
                 continue
             }
             
-            let isAudioAction: Bool = {
-                if case .playLocalAudio = tasks[index].action { return true }
-                return false
+            let supportsPreAlert: Bool = {
+                switch tasks[index].action {
+                case .playLocalAudio, .openURL:
+                    return true
+                case .none, .popupContent:
+                    return false
+                }
             }()
-            let usePreAlert = isAudioAction && preAlertSeconds > 0
+            let usePreAlert = supportsPreAlert && preAlertSeconds > 0
             
             switch tasks[index].trigger {
             case .once(let date):
@@ -556,7 +589,11 @@ public final class SchedulerEngine: ObservableObject {
                     }
                 }
                 
-            case .daily(let hour, let minute):
+            case .daily(let hour, let minute), .weekly(_, let hour, let minute):
+                if case .weekly(let weekdays, _, _) = tasks[index].trigger {
+                    let currentWeekday = calendar.component(.weekday, from: now)
+                    guard weekdays.contains(currentWeekday) else { break }
+                }
                 var targetComps = calendar.dateComponents([.year, .month, .day], from: now)
                 targetComps.hour = hour
                 targetComps.minute = minute
@@ -636,6 +673,11 @@ public final class SchedulerEngine: ObservableObject {
     /// 启动音频任务倒计时预告卡片（根据偏好设置决定预告秒数）
     public func startAudioPreAlert(for task: ScheduleTask) {
         let seconds = max(1, AppPreferences.shared.audioPreAlertSeconds)
+        // 若屏幕未活跃，跳过预告卡片并记为已忽略
+        if AppPreferences.shared.skipWhenScreenInactive && InterruptionGuard.isScreenInactiveNow() {
+            recordIgnoredTrigger(for: task, resetTriggerState: true)
+            return
+        }
         // 若处于全屏或会议避让中，跳过预告卡片并直接进入避让处理（记为已忽略）
         if AppPreferences.shared.avoidanceEnabled && InterruptionGuard.shouldAvoidNow() {
             recordIgnoredTrigger(for: task, resetTriggerState: true)
@@ -646,17 +688,29 @@ public final class SchedulerEngine: ObservableObject {
         }
         
         self.pendingAudioAlert = (task: task, seconds: seconds)
-        var audioName = ""
-        if case .playLocalAudio(_, let name, _, _, _) = task.action {
-            audioName = name
-        }
         AudioPreAlertHUD.shared.update(
-            alert: AudioPreAlertInfo(
-                taskId: task.id,
-                taskName: task.name,
-                audioName: audioName,
-                secondsRemaining: seconds
-            )
+            alert: makePreAlertInfo(for: task, secondsRemaining: seconds)
+        )
+    }
+
+    private func makePreAlertInfo(for task: ScheduleTask, secondsRemaining: Int) -> AudioPreAlertInfo {
+        let total = max(1, AppPreferences.shared.audioPreAlertSeconds)
+        let kind: PreAlertKind
+        switch task.action {
+        case .playLocalAudio(_, let name, _, _, _):
+            kind = .audio(name: name)
+        case .openURL(let urlString):
+            let (_, sanitized) = ScheduleTask.sanitizeURLString(urlString)
+            kind = .openURL(urlString: sanitized)
+        case .none, .popupContent:
+            kind = .audio(name: "")
+        }
+        return AudioPreAlertInfo(
+            taskId: task.id,
+            taskName: task.name,
+            kind: kind,
+            secondsRemaining: secondsRemaining,
+            totalSeconds: total
         )
     }
     
@@ -721,10 +775,18 @@ public final class SchedulerEngine: ObservableObject {
         if !isManualTest && AppPreferences.shared.isDndActive {
             return
         }
+        // 屏幕未活跃时跳过提醒（仅针对自动调度触发，手动测试不受影响）
+        if !isManualTest && AppPreferences.shared.skipWhenScreenInactive && InterruptionGuard.isScreenInactiveNow() {
+            recordIgnoredTrigger(for: task, resetTriggerState: false)
+            return
+        }
         // 全屏或会议场景自动避让（仅针对自动调度触发，手动测试不受影响）
         if !isManualTest && AppPreferences.shared.avoidanceEnabled && InterruptionGuard.shouldAvoidNow() {
-            if case .playLocalAudio = task.action {
+            switch task.action {
+            case .playLocalAudio, .openURL:
                 recordIgnoredTrigger(for: task, resetTriggerState: false)
+            case .none, .popupContent:
+                break
             }
             if AppPreferences.shared.avoidanceBehavior == .silentNotification {
                 notify(
@@ -777,7 +839,7 @@ public final class SchedulerEngine: ObservableObject {
                 switch task.trigger {
                 case .countdown, .once:
                     taskColor = .orange
-                case .daily:
+                case .daily, .weekly:
                     taskColor = .indigo
                 case .interval:
                     taskColor = .teal
@@ -792,6 +854,23 @@ public final class SchedulerEngine: ObservableObject {
                         if waitsForConfirmation {
                             self?.confirmTextCountdown(taskID: task.id)
                         }
+                        if let logId = recordedLogId {
+                            let items = TextAlertHUD.shared.checklistItems
+                            if !items.isEmpty {
+                                let uncompletedNames = items
+                                    .filter { !$0.isCompleted }
+                                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                if !uncompletedNames.isEmpty {
+                                    ScreenTimeTrackerService.shared.markChecklistItemsIgnored(
+                                        logId: logId,
+                                        taskId: task.id,
+                                        ignoredItemNames: uncompletedNames,
+                                        markLogIgnored: uncompletedNames.count == items.count
+                                    )
+                                }
+                            }
+                        }
                     },
                     onIgnore: { [weak self] in
                         if waitsForConfirmation {
@@ -803,7 +882,7 @@ public final class SchedulerEngine: ObservableObject {
                     }
                 )
             } else {
-                PopupHUDManager.shared.show(for: task, mode: mode)
+                PopupHUDManager.shared.show(for: task, mode: mode, logId: recordedLogId)
             }
             let notifyTitle: String
             let notifyBody: String

@@ -1,6 +1,73 @@
 import SwiftUI
 import AppKit
 
+public struct TextAlertChecklistItem: Identifiable, Equatable {
+    public let id: UUID
+    public let text: String
+    public var isCompleted: Bool
+
+    public init(id: UUID = UUID(), text: String, isCompleted: Bool = false) {
+        self.id = id
+        self.text = text
+        self.isCompleted = isCompleted
+    }
+}
+
+public struct TextAlertChecklistResult: Equatable {
+    public let header: String?
+    public let items: [TextAlertChecklistItem]
+}
+
+public enum TextAlertChecklistParser {
+    /// 解析多行文本中的清单项（支持 `1. ` / `2.` / `- ` 前缀）；若无清单行返回 nil
+    public static func parse(_ text: String) -> TextAlertChecklistResult? {
+        let lines = text.components(separatedBy: .newlines)
+        var headerLines: [String] = []
+        var items: [TextAlertChecklistItem] = []
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+
+            if let itemText = extractChecklistItem(from: trimmed) {
+                items.append(TextAlertChecklistItem(text: itemText))
+            } else if items.isEmpty {
+                headerLines.append(trimmed)
+            } else {
+                // 清单后面的普通行也归入清单项或忽略空行，保持简洁
+                items.append(TextAlertChecklistItem(text: trimmed))
+            }
+        }
+
+        guard !items.isEmpty else { return nil }
+        let header = headerLines.isEmpty ? nil : headerLines.joined(separator: "\n")
+        return TextAlertChecklistResult(header: header, items: items)
+    }
+
+    private static func extractChecklistItem(from line: String) -> String? {
+        // 匹配 `- xxx` 或 `-xxx`
+        if line.hasPrefix("-") {
+            let rest = line.dropFirst().trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? nil : rest
+        }
+
+        // 匹配 `1. xxx` / `2.xxx` 等数字序号（排除 3.14 这类小数）
+        if let dotIndex = line.firstIndex(of: "."), dotIndex > line.startIndex {
+            let prefix = line[..<dotIndex]
+            if prefix.allSatisfy(\.isNumber) {
+                let afterDot = line.index(after: dotIndex)
+                if afterDot < line.endIndex, line[afterDot].isNumber {
+                    return nil
+                }
+                let rest = line[afterDot...].trimmingCharacters(in: .whitespaces)
+                return rest.isEmpty ? nil : rest
+            }
+        }
+
+        return nil
+    }
+}
+
 @MainActor
 public final class TextAlertHUD: ObservableObject {
     public static let shared = TextAlertHUD()
@@ -22,6 +89,8 @@ public final class TextAlertHUD: ObservableObject {
     @Published public var currentTitle: String = ""
     @Published public var currentMessage: String = ""
     @Published public var currentColor: Color = .accentColor
+    @Published public var checklistHeader: String? = nil
+    @Published public var checklistItems: [TextAlertChecklistItem] = []
     
     public init() {}
     
@@ -42,6 +111,21 @@ public final class TextAlertHUD: ObservableObject {
         self.currentTitle = title.isEmpty ? "定时提醒" : title
         self.currentMessage = message.isEmpty ? "时间已到" : message
         self.currentColor = color
+
+        let sourceForChecklist = message.isEmpty ? title : message
+        if let parsed = TextAlertChecklistParser.parse(sourceForChecklist) {
+            if let parsedHeader = parsed.header, !parsedHeader.isEmpty {
+                self.checklistHeader = parsedHeader
+            } else if !title.isEmpty && title != message && TextAlertChecklistParser.parse(title) == nil {
+                self.checklistHeader = title
+            } else {
+                self.checklistHeader = nil
+            }
+            self.checklistItems = parsed.items
+        } else {
+            self.checklistHeader = nil
+            self.checklistItems = []
+        }
         
         if alertWindow == nil {
             createAlertWindow()
@@ -121,6 +205,12 @@ public final class TextAlertHUD: ObservableObject {
         return NSRect(x: targetX, y: finalY, width: cardWidth, height: cardHeight)
     }
     
+    public func toggleChecklistItem(id: UUID) {
+        if let idx = checklistItems.firstIndex(where: { $0.id == id }) {
+            checklistItems[idx].isCompleted.toggle()
+        }
+    }
+
     /// 用户点击「好的」或「忽略」（轻微上收淡出）
     public func dismiss(ignored: Bool = false) {
         guard let window = alertWindow, window.isVisible, !isDismissing else { return }
@@ -194,41 +284,97 @@ public final class TextAlertHUD: ObservableObject {
     }
 }
 
-// MARK: - 文本提醒确认气泡卡片（必须等待用户确认才关闭）
+// MARK: - 文本提醒确认气泡卡片（支持纯文本与 1. / 2. / - 自动清单，必须等待用户确认才关闭）
 struct TextAlertBubbleView: View {
     @ObservedObject var hud = TextAlertHUD.shared
     
     var body: some View {
         VStack(spacing: 10) {
-            // 顶排靠左：与主程序一致的品牌图标 + It's Time（尺寸锁定防止重排加宽）
+            // 顶排靠左：与主程序一致的品牌图标 + It's Time（清单模式下右侧显示轻量完成计数）
             HStack {
                 BrandTitleView()
                     .fixedSize()
                 Spacer()
-            }
-            
-            // 第二排：事项居中放置，放大字号并使用事件类型的专属颜色（标准系统字体，长文本自适应字号与换行）
-            VStack(spacing: 4) {
-                Text(hud.currentTitle)
-                    .font(.system(size: hud.currentTitle.count > 25 ? 14 : (hud.currentTitle.count > 14 ? 16 : 18), weight: .regular))
-                    .foregroundColor(hud.currentColor)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity)
-                    .fixedSize(horizontal: false, vertical: true)
-                
-                // 若有不同的附加详情内容，在下方轻量展示
-                if !hud.currentMessage.isEmpty && hud.currentMessage != hud.currentTitle && hud.currentMessage != "时间已到" {
-                    Text(hud.currentMessage)
-                        .font(.system(size: 11, weight: .regular))
+                if !hud.checklistItems.isEmpty {
+                    let doneCount = hud.checklistItems.filter(\.isCompleted).count
+                    Text("\(doneCount) / \(hud.checklistItems.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
                         .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 2)
+            
+            // 第二排：清单模式或纯文本居中模式
+            if !hud.checklistItems.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let header = hud.checklistHeader, !header.isEmpty {
+                        Text(header)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(hud.currentColor)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 2)
+                    }
+                    
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(hud.checklistItems) { item in
+                                Button(action: {
+                                    hud.toggleChecklistItem(id: item.id)
+                                }) {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 14))
+                                            .foregroundColor(item.isCompleted ? hud.currentColor : .secondary.opacity(0.65))
+                                            .padding(.top, 1)
+                                        
+                                        Text(item.text)
+                                            .font(.system(size: 13))
+                                            .foregroundColor(item.isCompleted ? .secondary : .primary)
+                                            .strikethrough(item.isCompleted)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.primary.opacity(item.isCompleted ? 0.02 : 0.05))
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 240)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+            } else {
+                VStack(spacing: 4) {
+                    Text(hud.currentTitle)
+                        .font(.system(size: hud.currentTitle.count > 25 ? 14 : (hud.currentTitle.count > 14 ? 16 : 18), weight: .regular))
+                        .foregroundColor(hud.currentColor)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                    
+                    // 若有不同的附加详情内容，在下方轻量展示
+                    if !hud.currentMessage.isEmpty && hud.currentMessage != hud.currentTitle && hud.currentMessage != "时间已到" {
+                        Text(hud.currentMessage)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 2)
+            }
             
             // 底部操作区：左侧【忽略】，右侧【好的】
             HStack(spacing: 10) {

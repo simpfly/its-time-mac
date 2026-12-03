@@ -911,6 +911,146 @@
       background: var(--text-main);
     }
 
+    /* 新增一页：初衷叙事 + 滚动放松事件 */
+    .story-relax {
+      padding: 96px 0 88px;
+      border-top: 1px solid var(--border);
+    }
+
+    .story-relax-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 48px;
+      align-items: start;
+    }
+
+    .story-relax-copy {
+      position: sticky;
+      top: 96px;
+    }
+
+    .story-relax-title {
+      font-size: clamp(28px, 3.6vw, 38px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+      color: var(--text-main);
+      margin-bottom: 18px;
+    }
+
+    .story-relax-lead {
+      font-size: 16px;
+      line-height: 1.75;
+      color: var(--text-sub);
+      max-width: 380px;
+    }
+
+    .relax-events {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .relax-event-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .relax-event-card:hover {
+      background: #ffffff;
+      border-color: var(--border-hover);
+    }
+
+    .relax-event-main {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .relax-event-time {
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-sub);
+      flex-shrink: 0;
+      width: 44px;
+    }
+
+    .relax-event-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-main);
+      flex-shrink: 0;
+    }
+
+    .relax-event-name {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .relax-event-audio {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-sub);
+      background: rgba(0, 0, 0, 0.035);
+      border-radius: 980px;
+      padding: 5px 11px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      @supports ((animation-timeline: view()) and (animation-range: entry)) {
+        @keyframes relax-card-reveal {
+          from {
+            opacity: 0.22;
+            transform: translateY(22px) scale(0.97);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+
+        .relax-event-card {
+          animation: relax-card-reveal auto linear both;
+          animation-timeline: view();
+          animation-range: entry 0% entry 75%;
+        }
+      }
+    }
+
+    .relax-event-card.is-fallback-hidden {
+      opacity: 0.22;
+      transform: translateY(20px) scale(0.97);
+    }
+
+    .relax-event-card.is-fallback-ready {
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                  border-color 0.2s ease,
+                  background-color 0.2s ease;
+    }
+
     /* 极简页脚 */
     footer {
       border-top: 1px solid var(--border);
@@ -943,8 +1083,21 @@
 
     @media (max-width: 768px) {
       .features-grid,
-      .comparison-grid {
+      .comparison-grid,
+      .story-relax-layout {
         grid-template-columns: 1fr;
+      }
+      .story-relax {
+        padding: 72px 0 64px;
+      }
+      .story-relax-layout {
+        gap: 32px;
+      }
+      .story-relax-copy {
+        position: static;
+      }
+      .relax-event-card {
+        padding: 16px;
       }
       .hero {
         padding-top: 100px;
@@ -1144,6 +1297,75 @@
       </div>
     </section>
 
+    <!-- 新增一页：初衷叙事 + 滚动放松事件 -->
+    <section class="story-relax container" aria-labelledby="storyRelaxTitle">
+      <div class="story-relax-layout">
+        <div class="story-relax-copy">
+          <h2 class="story-relax-title" id="storyRelaxTitle" data-i18n="storyTitle">我发现人是声控的</h2>
+          <p class="story-relax-lead" data-i18n="storyLead">
+            习惯久坐、长时间用眼，文字提醒总被忽略，过度专注一坐就是一天。所以我做了 It's Time，是时候了。
+          </p>
+        </div>
+
+        <div class="relax-events" id="relaxEventsList">
+          <article class="relax-event-card">
+            <div class="relax-event-main">
+              <span class="relax-event-time">10:30</span>
+              <span class="relax-event-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+              </span>
+              <span class="relax-event-name" data-i18n="relaxEvent1">喝杯水</span>
+            </div>
+            <span class="relax-event-audio" data-i18n="relaxAudio1">声音淡入 · 30s</span>
+          </article>
+
+          <article class="relax-event-card">
+            <div class="relax-event-main">
+              <span class="relax-event-time">14:00</span>
+              <span class="relax-event-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              </span>
+              <span class="relax-event-name" data-i18n="relaxEvent2">做眼保健操</span>
+            </div>
+            <span class="relax-event-audio" data-i18n="relaxAudio2">完整音频 · 5m</span>
+          </article>
+
+          <article class="relax-event-card">
+            <div class="relax-event-main">
+              <span class="relax-event-time">15:30</span>
+              <span class="relax-event-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4" r="2"></circle><path d="m15 22-3-7-3 7"></path><path d="M9 13V9l3 2 3-2v4"></path></svg>
+              </span>
+              <span class="relax-event-name" data-i18n="relaxEvent3">站起来活动</span>
+            </div>
+            <span class="relax-event-audio" data-i18n="relaxAudio3">语音提醒 · 1m</span>
+          </article>
+
+          <article class="relax-event-card">
+            <div class="relax-event-main">
+              <span class="relax-event-time">16:30</span>
+              <span class="relax-event-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"></circle><path d="m9 20 3-6 3 6"></path><path d="m6 8 6 2 6-2"></path><path d="M12 10v4"></path></svg>
+              </span>
+              <span class="relax-event-name" data-i18n="relaxEvent4">练八段锦</span>
+            </div>
+            <span class="relax-event-audio" data-i18n="relaxAudio4">完整口令 · 12m</span>
+          </article>
+
+          <article class="relax-event-card">
+            <div class="relax-event-main">
+              <span class="relax-event-time">17:30</span>
+              <span class="relax-event-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>
+              </span>
+              <span class="relax-event-name" data-i18n="relaxEvent5">远眺窗外 20 秒</span>
+            </div>
+            <span class="relax-event-audio" data-i18n="relaxAudio5">轻柔提示音</span>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- 温和差异化对比区 -->
     <section class="comparison container" aria-labelledby="comparisonTitle">
       <div class="comparison-header">
@@ -1214,6 +1436,18 @@
         cmpBuiltinName: '系统自带提醒 / 时钟',
         cmpBuiltinDesc: '适合跨端同步，但横幅只响一声，专注时极易顺手划掉。',
         cmpOursDesc: '到点淡入播放完整本地音频，用声音让你真正停下来。',
+        storyTitle: '我发现人是声控的',
+        storyLead: "习惯久坐、长时间用眼，文字提醒总被忽略，过度专注一坐就是一天。所以我做了 It's Time，是时候了。",
+        relaxEvent1: '喝杯水',
+        relaxAudio1: '声音淡入 · 30s',
+        relaxEvent2: '做眼保健操',
+        relaxAudio2: '完整音频 · 5m',
+        relaxEvent3: '站起来活动',
+        relaxAudio3: '语音提醒 · 1m',
+        relaxEvent4: '练八段锦',
+        relaxAudio4: '完整口令 · 12m',
+        relaxEvent5: '远眺窗外 20 秒',
+        relaxAudio5: '轻柔提示音',
         footerMeta: "It's Time · 适用于 macOS 13+ · 基于 MIT 协议开源",
         footerDev: '开发者 simpfly',
         footerRepo: 'GitHub 仓库',
@@ -1252,6 +1486,18 @@
         cmpBuiltinName: 'macOS Reminders / Clock',
         cmpBuiltinDesc: 'Great for iCloud sync, yet a single banner chime is effortless to swipe away.',
         cmpOursDesc: 'Fades in full local audio on schedule so sound actually pulls you away.',
+        storyTitle: 'Humans respond to sound, not text',
+        storyLead: "Long hours of sitting and screen strain make silent banners easy to miss when hyperfocused. So I built It's Time.",
+        relaxEvent1: 'Drink Water',
+        relaxAudio1: 'Fade-in chime · 30s',
+        relaxEvent2: 'Eye Exercises',
+        relaxAudio2: 'Full audio · 5m',
+        relaxEvent3: 'Stand & Stretch',
+        relaxAudio3: 'Voice cue · 1m',
+        relaxEvent4: 'Baduanjin',
+        relaxAudio4: 'Guided audio · 12m',
+        relaxEvent5: 'Look Away 20s',
+        relaxAudio5: 'Gentle chime',
         footerMeta: "It's Time · macOS 13+ · MIT Open Source",
         footerDev: 'By simpfly',
         footerRepo: 'GitHub',
@@ -1634,6 +1880,36 @@
           stripPoints.forEach(el => el && el.classList.remove('is-active'));
         }
       });
+    })();
+
+    // 滚动放松事件降级：仅在不支持原生 view() 滚动时间线且未开启减少动效时启用
+    (function setupRelaxScrollFallback() {
+      if (
+        CSS.supports('(animation-timeline: view()) and (animation-range: entry)') ||
+        !window.matchMedia('(prefers-reduced-motion: no-preference)').matches ||
+        !('IntersectionObserver' in window)
+      ) {
+        return;
+      }
+
+      const cards = document.querySelectorAll('.relax-event-card');
+      cards.forEach(card => {
+        card.classList.add('is-fallback-hidden', 'is-fallback-ready');
+      });
+
+      const observer = new IntersectionObserver(
+        entries => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              entry.target.classList.remove('is-fallback-hidden');
+              observer.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.2 }
+      );
+
+      cards.forEach(card => observer.observe(card));
     })();
 
     applyLanguage(currentLang);

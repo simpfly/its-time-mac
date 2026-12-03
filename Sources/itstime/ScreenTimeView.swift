@@ -455,8 +455,9 @@ struct CompactCalendarPickerView: View {
     @Binding var selectedDate: Date
     var onSelect: (() -> Void)? = nil
     
+    @ObservedObject private var prefs = AppPreferences.shared
     @State private var displayMonth: Date
-    private let calendar = Calendar.current
+    private var calendar: Calendar { prefs.configuredCalendar }
     
     init(selectedDate: Binding<Date>, onSelect: (() -> Void)? = nil) {
         self._selectedDate = selectedDate
@@ -527,7 +528,9 @@ struct CompactCalendarPickerView: View {
     
     // MARK: - 星期表头
     private var weekdayHeaderView: some View {
-        let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
+        let base = ["日", "一", "二", "三", "四", "五", "六"]
+        let offset = max(0, min(6, prefs.firstWeekday - 1))
+        let weekdays = Array(base[offset...] + base[..<offset])
         return HStack(spacing: 0) {
             ForEach(weekdays, id: \.self) { day in
                 Text(day)
@@ -615,7 +618,7 @@ struct CompactCalendarPickerView: View {
         }
         
         let firstWeekday = calendar.component(.weekday, from: startOfMonth) // 1 是周日
-        let leadingSpaces = firstWeekday - 1
+        let leadingSpaces = (firstWeekday - prefs.firstWeekday + 7) % 7
         
         var items: [DayItem] = []
         for _ in 0..<leadingSpaces {

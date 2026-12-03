@@ -381,7 +381,7 @@ public final class EventKitService: ObservableObject {
             case .once(let date):
                 let tComps = Calendar.current.dateComponents([.hour, .minute], from: date)
                 return tComps.hour == evComps.hour && tComps.minute == evComps.minute
-            case .daily(let h, let m):
+            case .daily(let h, let m), .weekly(_, let h, let m):
                 return h == evComps.hour && m == evComps.minute
             default:
                 return true

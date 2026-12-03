@@ -123,4 +123,102 @@ final class TriggerCalculationTests: XCTestCase {
         XCTAssertEqual(TriggerType.interval(intervalSeconds: 7200).displayTitle, "每 2 小时")
         XCTAssertEqual(TriggerType.interval(intervalSeconds: 90).displayTitle, "每 1分30秒")
     }
+    
+    // MARK: - 单次定时最近未来时刻计算
+    func testNextOccurrenceForOnceTimer() {
+        let calendar = Calendar.current
+        var baseComps = DateComponents()
+        baseComps.year = 2026
+        baseComps.month = 11
+        baseComps.day = 30
+        baseComps.hour = 14
+        baseComps.minute = 0
+        baseComps.second = 0
+        guard let now = calendar.date(from: baseComps) else {
+            XCTFail("无法生成基准测试时间")
+            return
+        }
+        
+        // 1. 今天尚未到达的时刻 -> 应返回今天 18:30
+        let sameDay = TriggerType.nextOccurrence(hour: 18, minute: 30, from: now, calendar: calendar)
+        let sameDayComps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: sameDay)
+        XCTAssertEqual(sameDayComps.day, 30)
+        XCTAssertEqual(sameDayComps.hour, 18)
+        XCTAssertEqual(sameDayComps.minute, 30)
+        
+        // 2. 今天已过的时刻 -> 应顺延到明天 09:00
+        let nextDay = TriggerType.nextOccurrence(hour: 9, minute: 0, from: now, calendar: calendar)
+        let nextDayComps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: nextDay)
+        XCTAssertEqual(nextDayComps.month, 12)
+        XCTAssertEqual(nextDayComps.day, 1)
+        XCTAssertEqual(nextDayComps.hour, 9)
+        XCTAssertEqual(nextDayComps.minute, 0)
+    }
+    
+    // MARK: - 每周定时（Weekly）触发计算与展示
+    func testWeeklyTriggerDisplayAndNextOccurrence() throws {
+        XCTAssertEqual(TriggerType.weekly(weekdays: [2], hour: 9, minute: 0).displayTitle, "每周一 09:00")
+        XCTAssertEqual(TriggerType.weekly(weekdays: [6, 2, 4], hour: 14, minute: 30).displayTitle, "每周一、三、五 14:30")
+        XCTAssertEqual(TriggerType.weekly(weekdays: [2, 3, 4, 5, 6], hour: 9, minute: 30).displayTitle, "每周工作日 09:30")
+        XCTAssertEqual(TriggerType.weekly(weekdays: [1, 7], hour: 10, minute: 0).displayTitle, "每周末 10:00")
+        
+        // 2026-11-30 为周一 (weekday == 2)
+        let calendar = Calendar.current
+        var baseComps = DateComponents()
+        baseComps.year = 2026
+        baseComps.month = 11
+        baseComps.day = 30
+        baseComps.hour = 14
+        baseComps.minute = 0
+        baseComps.second = 0
+        let now = try XCTUnwrap(calendar.date(from: baseComps))
+        XCTAssertEqual(calendar.component(.weekday, from: now), 2)
+        
+        // 1. 每周一 18:00（当天未到）-> 返回 2026-11-30 18:00
+        let taskToday = ScheduleTask(name: "周报", trigger: .weekly(weekdays: [2], hour: 18, minute: 0))
+        let nextToday = try XCTUnwrap(taskToday.calculateNextTriggerDate(from: now))
+        let todayComps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: nextToday)
+        XCTAssertEqual(todayComps.day, 30)
+        XCTAssertEqual(todayComps.hour, 18)
+        
+        // 2. 每周一 09:00（当天已过）-> 顺延到下周一 2026-12-07 09:00
+        let taskNextWeek = ScheduleTask(name: "晨会", trigger: .weekly(weekdays: [2], hour: 9, minute: 0))
+        let nextWeek = try XCTUnwrap(taskNextWeek.calculateNextTriggerDate(from: now))
+        let nextWeekComps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: nextWeek)
+        XCTAssertEqual(nextWeekComps.month, 12)
+        XCTAssertEqual(nextWeekComps.day, 7)
+        XCTAssertEqual(nextWeekComps.hour, 9)
+        
+        // 3. 每周一、三、五 09:00（周一已过）-> 顺延到周三 2026-12-02 09:00
+        let taskMWF = ScheduleTask(name: "站会", trigger: .weekly(weekdays: [2, 4, 6], hour: 9, minute: 0))
+        let nextWed = try XCTUnwrap(taskMWF.calculateNextTriggerDate(from: now))
+        let wedComps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: nextWed)
+        XCTAssertEqual(wedComps.month, 12)
+        XCTAssertEqual(wedComps.day, 2)
+        XCTAssertEqual(wedComps.hour, 9)
+        
+        // 4. Codable 往返
+        let data = try JSONEncoder().encode(taskMWF)
+        let decoded = try JSONDecoder().decode(ScheduleTask.self, from: data)
+        XCTAssertEqual(decoded.trigger, taskMWF.trigger)
+    }
+
+    func testTimedTriggerUnifiedMapping() {
+        // 开启重复且全选 7 天 -> .daily
+        XCTAssertEqual(
+            TriggerType.timedTrigger(isRepeating: true, weekdays: TriggerType.allWeekdays, hour: 9, minute: 30),
+            .daily(hour: 9, minute: 30)
+        )
+        // 开启重复且仅选部分星期 -> .weekly（规范化排序）
+        XCTAssertEqual(
+            TriggerType.timedTrigger(isRepeating: true, weekdays: [6, 2], hour: 14, minute: 0),
+            .weekly(weekdays: [2, 6], hour: 14, minute: 0)
+        )
+        // 未开启重复 -> .once
+        if case .once = TriggerType.timedTrigger(isRepeating: false, weekdays: TriggerType.allWeekdays, hour: 18, minute: 0) {
+            // 符合预期
+        } else {
+            XCTFail("未开启重复应生成 .once")
+        }
+    }
 }

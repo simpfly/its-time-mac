@@ -10,6 +10,7 @@ public final class PopupHUDManager: ObservableObject {
     @Published public var currentTask: ScheduleTask? = nil
     @Published public var currentMode: PopupContentMode = .todaySystemAgenda
     @Published public var checklistItems: [ChecklistItem] = []
+    private var currentLogId: UUID? = nil
     
     public init() {}
     
@@ -19,9 +20,10 @@ public final class PopupHUDManager: ObservableObject {
     }
     
     /// 触发弹出 Checklist 或日程看板
-    public func show(for task: ScheduleTask, mode: PopupContentMode) {
+    public func show(for task: ScheduleTask, mode: PopupContentMode, logId: UUID? = nil) {
         self.currentTask = task
         self.currentMode = mode
+        self.currentLogId = logId
         
         switch mode {
         case .textNotification:
@@ -66,6 +68,24 @@ public final class PopupHUDManager: ObservableObject {
     }
     
     public func close() {
+        if case .customChecklist = currentMode,
+           let logId = currentLogId,
+           let taskId = currentTask?.id {
+            let uncompletedNames = checklistItems
+                .filter { !$0.isCompleted }
+                .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !uncompletedNames.isEmpty {
+                ScreenTimeTrackerService.shared.markChecklistItemsIgnored(
+                    logId: logId,
+                    taskId: taskId,
+                    ignoredItemNames: uncompletedNames,
+                    markLogIgnored: uncompletedNames.count == checklistItems.count
+                )
+            }
+        }
+        currentLogId = nil
+
         guard let window = hudWindow else { return }
         window.makeFirstResponder(nil)
         let exitFrame = NSRect(

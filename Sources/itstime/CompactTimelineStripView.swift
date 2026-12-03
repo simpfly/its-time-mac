@@ -68,12 +68,12 @@ public struct TimelineEventItem: Identifiable {
             if let taskId, let matchedTask = tasks.first(where: { $0.id == taskId }) {
                 switch matchedTask.trigger {
                 case .countdown: return .countdown
-                case .daily: return .daily
+                case .daily, .weekly: return .daily
                 case .interval: return .interval
                 case .once: return .once
                 }
             }
-            if triggerTypeTitle.contains("每天") || triggerTypeTitle.contains("每日") {
+            if triggerTypeTitle.contains("每天") || triggerTypeTitle.contains("每日") || triggerTypeTitle.contains("每周") {
                 return .daily
             } else if triggerTypeTitle.contains("每") {
                 return .interval
@@ -139,7 +139,7 @@ public struct CompactTimelineStripView: View {
                 let kind: TimelineEventItem.TimelineKind
                 switch task.trigger {
                 case .countdown: kind = .countdown
-                case .daily: kind = .daily
+                case .daily, .weekly: kind = .daily
                 case .interval: kind = .interval
                 case .once: kind = .once
                 }

@@ -84,6 +84,8 @@ struct QuickTaskCreateView: View {
         return Calendar.current.date(from: comps) ?? Date()
     }()
     @State private var dailyTimeString: String = "09:30"
+    @State private var isRepeatEnabled: Bool = false
+    @State private var selectedWeekdays: [Int] = TriggerType.allWeekdays
     
     // 循环间隔参数 (支持分与秒)
     @State private var intervalMinutes: Int = 30
@@ -93,6 +95,7 @@ struct QuickTaskCreateView: View {
     // 提醒方式（默认文本提示）
     @State private var actionKind: TaskActionKind = .textNotification
     @State private var isVoiceAnnouncementEnabled: Bool = false
+    @State private var shiftReturnMonitor: Any? = nil
     @State private var isActionPickerExpanded: Bool = false
     @State private var hoveredActionKind: TaskActionKind? = nil
     
@@ -116,6 +119,7 @@ struct QuickTaskCreateView: View {
     
     // 打开链接参数
     @State private var targetURLString: String = "https://"
+    @State private var resolvedURLTitle: String? = nil
     
     // 自然语言时间识别结果
     @State private var parsedTimeResult: ParsedTimeResult? = nil
@@ -163,7 +167,7 @@ struct QuickTaskCreateView: View {
                             .lineLimit(1...5)
                             .focused($isTitleFocused)
                             .disabled(isActionPickerExpanded)
-                            .padding(.trailing, taskTitle.isEmpty ? 0 : 20)
+                            .padding(.trailing, taskTitle.isEmpty ? 0 : 40)
                             .onChange(of: taskTitle) { val in
                                 handleTaskTitleChange(val)
                             }
@@ -172,16 +176,27 @@ struct QuickTaskCreateView: View {
                             }
                         
                         if !taskTitle.isEmpty {
-                            Button(action: {
-                                taskTitle = ""
-                                parsedTimeResult = nil
-                                isShowingSuggestions = false
-                            }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.secondary.opacity(0.7))
+                            HStack(spacing: 6) {
+                                Button(action: previewCurrentTask) {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.accentColor.opacity(0.85))
+                                }
+                                .buttonStyle(.plain)
+                                .floatingTooltip("演示当前提醒")
+                                
+                                Button(action: {
+                                    taskTitle = ""
+                                    parsedTimeResult = nil
+                                    isShowingSuggestions = false
+                                }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary.opacity(0.7))
+                                }
+                                .buttonStyle(.plain)
+                                .floatingTooltip("清空内容")
                             }
-                            .buttonStyle(.plain)
                             .padding(.top, 1.5)
                             .padding(.trailing, 1)
                         }
@@ -301,6 +316,10 @@ struct QuickTaskCreateView: View {
                 applyPrefilledDraft(draft)
                 eventKit.prefilledDraft = nil
             }
+            installShiftReturnMonitor()
+        }
+        .onDisappear {
+            removeShiftReturnMonitor()
         }
         .task(id: focusRequest) {
             guard focusRequest > 0 else { return }
@@ -525,39 +544,47 @@ struct QuickTaskCreateView: View {
             }
             
         case .daily:
-            HStack(alignment: .center, spacing: 0) {
-                // 左侧快捷选项
-                HStack(spacing: 5) {
-                    ForEach(["09:00", "14:00", "18:00"], id: \.self) { timeStr in
-                        let parts = timeStr.split(separator: ":")
-                        let isSel = isDailyTimeMatching(hourStr: String(parts[0]), minStr: String(parts[1]))
-                        Button(action: {
-                            setDailyTime(hourStr: String(parts[0]), minStr: String(parts[1]))
-                            dailyTimeString = timeStr
-                        }) {
-                            Text(timeStr)
-                                .font(.system(size: 10.5, weight: isSel ? .bold : .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .foregroundColor(isSel ? .indigo : .secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3.5)
-                                .background(isSel ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.04))
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 0) {
+                    // 左侧重复开关 + 快捷时刻选项
+                    HStack(spacing: 4) {
+                        repeatToggleButton
+                        
+                        ForEach(["09:00", "14:00", "18:00"], id: \.self) { timeStr in
+                            let parts = timeStr.split(separator: ":")
+                            let isSel = isDailyTimeMatching(hourStr: String(parts[0]), minStr: String(parts[1]))
+                            Button(action: {
+                                setDailyTime(hourStr: String(parts[0]), minStr: String(parts[1]))
+                                dailyTimeString = timeStr
+                            }) {
+                                Text(timeStr)
+                                    .font(.system(size: 10.5, weight: isSel ? .bold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundColor(isSel ? .indigo : .secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3.5)
+                                    .background(isSel ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.04))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    
+                    Spacer()
+                    
+                    // 右侧统一时间调节器 (加减15分钟或就地输入，与倒计时完全一致)
+                    unifiedTimeStepper(
+                        text: $dailyTimeString,
+                        onMinus: { stepDailyTime(minutesOffset: -15) },
+                        onPlus: { stepDailyTime(minutesOffset: 15) },
+                        onSubmit: { commitDailyTime() }
+                    )
                 }
                 
-                Spacer()
-                
-                // 右侧统一时间调节器 (加减15分钟或就地输入，与倒计时完全一致)
-                unifiedTimeStepper(
-                    text: $dailyTimeString,
-                    onMinus: { stepDailyTime(minutesOffset: -15) },
-                    onPlus: { stepDailyTime(minutesOffset: 15) },
-                    onSubmit: { commitDailyTime() }
-                )
+                if isRepeatEnabled {
+                    WeekdayPickerRow(selectedWeekdays: $selectedWeekdays, accentColor: .indigo)
+                }
             }
             
         case .interval:
@@ -596,6 +623,37 @@ struct QuickTaskCreateView: View {
                 )
             }
         }
+    }
+    
+    // MARK: - 重复开关（未选中为单次；开启后展开星期选择，默认全选即每天）
+    private var repeatToggleButton: some View {
+        Button(action: {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isRepeatEnabled.toggle()
+                if isRepeatEnabled && selectedWeekdays.isEmpty {
+                    selectedWeekdays = TriggerType.allWeekdays
+                }
+            }
+        }) {
+            Text("重复")
+                .font(.system(size: 10.5, weight: isRepeatEnabled ? .bold : .medium))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundColor(isRepeatEnabled ? .indigo : .secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3.5)
+                .background(isRepeatEnabled ? Color.indigo.opacity(0.14) : Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            isRepeatEnabled ? Color.indigo.opacity(0.35) : Color.clear,
+                            lineWidth: 0.8
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .floatingTooltip(isRepeatEnabled ? "重复：开" : "点击开启重复")
     }
     
     // MARK: - 统一时间微调组件（三个模式 100% 像素级复用同一个组件）
@@ -698,6 +756,19 @@ struct QuickTaskCreateView: View {
             intervalMinutes = min(720, num)
             intervalSeconds = 0
         }
+    }
+
+    private func installShiftReturnMonitor() {
+        guard shiftReturnMonitor == nil else { return }
+        shiftReturnMonitor = MultilineReturnMonitor.install(
+            isFocused: { isTitleFocused },
+            onInsertNewlineFallback: { taskTitle += "\n" },
+            onSubmit: { submitTask() }
+        )
+    }
+
+    private func removeShiftReturnMonitor() {
+        MultilineReturnMonitor.remove(&shiftReturnMonitor)
     }
 
     // MARK: - 倒计时步进与提交
@@ -936,14 +1007,17 @@ struct QuickTaskCreateView: View {
                 .padding(.vertical, 2)
                 
             case .openURL:
-                HStack(spacing: 6) {
-                    Image(systemName: "link")
-                        .font(.system(size: 11))
-                        .foregroundColor(.blue)
-                    
-                    TextField("https:// 网址", text: $targetURLString)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                            .font(.system(size: 11))
+                            .foregroundColor(.blue)
+                        
+                        TextField("https:// 网址", text: $targetURLString)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11))
+                    }
+                    LinkTitlePreviewRow(urlString: targetURLString, resolvedTitle: $resolvedURLTitle)
                 }
                 .padding(.vertical, 2)
             }
@@ -1105,6 +1179,17 @@ struct QuickTaskCreateView: View {
             countdownTimeString = String(format: "%02d:%02d", countdownMinutes, countdownSeconds)
         case .daily(let hour, let minute):
             selectedMode = .daily
+            isRepeatEnabled = true
+            selectedWeekdays = TriggerType.allWeekdays
+            var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+            comps.hour = hour
+            comps.minute = minute
+            dailyTime = Calendar.current.date(from: comps) ?? Date()
+            dailyTimeString = String(format: "%02d:%02d", hour, minute)
+        case .weekly(let weekdays, let hour, let minute):
+            selectedMode = .daily
+            isRepeatEnabled = true
+            selectedWeekdays = TriggerType.normalizedWeekdays(weekdays)
             var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
             comps.hour = hour
             comps.minute = minute
@@ -1115,11 +1200,15 @@ struct QuickTaskCreateView: View {
             intervalMinutes = intervalSeconds / 60
             self.intervalSeconds = intervalSeconds % 60
             intervalTimeString = String(format: "%02d:%02d", intervalMinutes, self.intervalSeconds)
-        case .once:
-            selectedMode = .countdown
-            countdownMinutes = 25
-            countdownSeconds = 0
-            countdownTimeString = "25:00"
+        case .once(let date):
+            selectedMode = .daily
+            isRepeatEnabled = false
+            selectedWeekdays = TriggerType.allWeekdays
+            let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+            let hour = comps.hour ?? 9
+            let minute = comps.minute ?? 30
+            dailyTime = date
+            dailyTimeString = String(format: "%02d:%02d", hour, minute)
         }
         
         isVoiceAnnouncementEnabled = task.effectiveVoiceAnnouncementEnabled
@@ -1127,16 +1216,20 @@ struct QuickTaskCreateView: View {
         switch task.action {
         case .none:
             actionKind = .soundOnly
+            resolvedURLTitle = nil
         case .popupContent:
             actionKind = .textNotification
+            resolvedURLTitle = nil
         case .playLocalAudio(let path, let name, _, let vol, _):
             actionKind = .playAudio
             selectedAudioPath = path
             selectedAudioName = name.isEmpty ? (path as NSString).lastPathComponent : name
             audioVolume = vol
+            resolvedURLTitle = nil
         case .openURL(let urlString):
             actionKind = .openURL
             targetURLString = urlString
+            resolvedURLTitle = task.urlTitle
         }
     }
     
@@ -1146,38 +1239,87 @@ struct QuickTaskCreateView: View {
         parsedTimeResult = nil
         actionKind = .textNotification
         isVoiceAnnouncementEnabled = false
+        isRepeatEnabled = false
+        selectedWeekdays = TriggerType.allWeekdays
+        resolvedURLTitle = nil
         stopAudioPreview()
     }
     
-    private func submitTask() {
-        stopAudioPreview()
-        
+    /// 基于当前输入与面板参数构建任务载荷，供「演示」与「提交」共用
+    private func buildDraftPayload(applyParsedState: Bool) -> (name: String, trigger: TriggerType, action: ActionType, voiceEnabled: Bool) {
         let trimmed = taskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        // 1. 优先权威解析：若输入文本包含自然语言时间，立即更新时间与模式
         let activeParsed = NaturalLanguageTimeParser.shared.parse(trimmed) ?? parsedTimeResult
+        
+        var mode = selectedMode
+        var cMin = countdownMinutes
+        var cSec = countdownSeconds
+        var dTime = dailyTime
+        var dString = dailyTimeString
+        var rEnabled = isRepeatEnabled
+        var rWeekdays = selectedWeekdays
+        var iMin = intervalMinutes
+        var iSec = intervalSeconds
         
         if let parsed = activeParsed {
             switch parsed.mode {
             case .countdown(let m, let s):
-                selectedMode = .countdown
-                countdownMinutes = m
-                countdownSeconds = s
-                countdownTimeString = String(format: "%02d:%02d", m, s)
+                mode = .countdown
+                cMin = m
+                cSec = s
+                if applyParsedState {
+                    selectedMode = .countdown
+                    countdownMinutes = m
+                    countdownSeconds = s
+                    countdownTimeString = String(format: "%02d:%02d", m, s)
+                }
             case .daily(let h, let m):
-                selectedMode = .daily
+                mode = .daily
+                if parsed.isDailyRepeat {
+                    rEnabled = true
+                    rWeekdays = TriggerType.allWeekdays
+                }
                 var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
                 comps.hour = h
                 comps.minute = m
-                dailyTime = Calendar.current.date(from: comps) ?? dailyTime
-                dailyTimeString = String(format: "%02d:%02d", h, m)
+                dTime = Calendar.current.date(from: comps) ?? dailyTime
+                dString = String(format: "%02d:%02d", h, m)
+                if applyParsedState {
+                    selectedMode = .daily
+                    isRepeatEnabled = rEnabled
+                    selectedWeekdays = rWeekdays
+                    dailyTime = dTime
+                    dailyTimeString = dString
+                }
+            case .weekly(let weekdays, let h, let m):
+                mode = .daily
+                rWeekdays = TriggerType.normalizedWeekdays(weekdays)
+                if parsed.isWeeklyRepeat {
+                    rEnabled = true
+                }
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = h
+                comps.minute = m
+                dTime = Calendar.current.date(from: comps) ?? dailyTime
+                dString = String(format: "%02d:%02d", h, m)
+                if applyParsedState {
+                    selectedMode = .daily
+                    isRepeatEnabled = rEnabled
+                    selectedWeekdays = rWeekdays
+                    dailyTime = dTime
+                    dailyTimeString = dString
+                }
             case .interval(let m, let s):
-                selectedMode = .interval
-                intervalMinutes = m
-                intervalSeconds = s
-                intervalTimeString = String(format: "%02d:%02d", m, s)
+                mode = .interval
+                iMin = m
+                iSec = s
+                if applyParsedState {
+                    selectedMode = .interval
+                    intervalMinutes = m
+                    intervalSeconds = s
+                    intervalTimeString = String(format: "%02d:%02d", m, s)
+                }
             }
-        } else {
+        } else if applyParsedState {
             // 保底：确保输入框当前的时间已被解析提交
             switch selectedMode {
             case .countdown:
@@ -1187,19 +1329,42 @@ struct QuickTaskCreateView: View {
             case .interval:
                 commitInterval()
             }
+            mode = selectedMode
+            cMin = countdownMinutes
+            cSec = countdownSeconds
+            dTime = dailyTime
+            dString = dailyTimeString
+            rEnabled = isRepeatEnabled
+            rWeekdays = selectedWeekdays
+            iMin = intervalMinutes
+            iSec = intervalSeconds
         }
         
         // 构建 Trigger (精确到秒)
         let trigger: TriggerType
-        switch selectedMode {
+        switch mode {
         case .countdown:
-            let total = countdownMinutes * 60 + countdownSeconds
+            let total = cMin * 60 + cSec
             trigger = .countdown(totalSeconds: max(1, total))
         case .daily:
-            let comps = Calendar.current.dateComponents([.hour, .minute], from: dailyTime)
-            trigger = .daily(hour: comps.hour ?? 9, minute: comps.minute ?? 30)
+            let comps = Calendar.current.dateComponents([.hour, .minute], from: dTime)
+            let h = comps.hour ?? 9
+            let m = comps.minute ?? 30
+            let fallbackOnceDays: [Int]?
+            if let parsed = activeParsed, case .weekly(let weekdays, _, _) = parsed.mode {
+                fallbackOnceDays = weekdays
+            } else {
+                fallbackOnceDays = nil
+            }
+            trigger = TriggerType.timedTrigger(
+                isRepeating: rEnabled,
+                weekdays: rWeekdays,
+                hour: h,
+                minute: m,
+                fallbackOnceWeekdays: fallbackOnceDays
+            )
         case .interval:
-            let total = intervalMinutes * 60 + intervalSeconds
+            let total = iMin * 60 + iSec
             trigger = .interval(intervalSeconds: max(1, total))
         }
         
@@ -1210,13 +1375,13 @@ struct QuickTaskCreateView: View {
         } else if !trimmed.isEmpty && activeParsed == nil {
             finalName = trimmed
         } else {
-            switch selectedMode {
+            switch mode {
             case .countdown:
-                finalName = formatDurationString(minutes: countdownMinutes, seconds: countdownSeconds)
+                finalName = formatDurationString(minutes: cMin, seconds: cSec)
             case .daily:
-                finalName = dailyTimeString
+                finalName = dString
             case .interval:
-                finalName = "每\(formatDurationString(minutes: intervalMinutes, seconds: intervalSeconds))"
+                finalName = "每\(formatDurationString(minutes: iMin, seconds: iSec))"
             }
         }
         
@@ -1240,73 +1405,117 @@ struct QuickTaskCreateView: View {
         }
         
         let voiceEnabled = (actionKind == .playAudio) ? false : isVoiceAnnouncementEnabled
+        return (finalName, trigger, action, voiceEnabled)
+    }
+    
+    /// 演示当前编辑中的提醒效果（不计入正式触发统计，不清空当前输入）
+    private func previewCurrentTask() {
+        stopAudioPreview()
+        let draft = buildDraftPayload(applyParsedState: false)
+        let previewTask = ScheduleTask(
+            id: editingTask?.id ?? UUID(),
+            name: draft.name,
+            trigger: draft.trigger,
+            action: draft.action,
+            isEnabled: true,
+            isPaused: false,
+            createdAt: editingTask?.createdAt ?? Date(),
+            lastTriggeredAt: nil,
+            isVoiceAnnouncementEnabled: draft.voiceEnabled
+        )
+        scheduler.executeAction(for: previewTask, isManualTest: true)
+    }
+    
+    private func submitTask() {
+        stopAudioPreview()
         
+        let draft = buildDraftPayload(applyParsedState: true)
+        
+        let capturedURLTitle = (actionKind == .openURL) ? resolvedURLTitle : nil
+        let targetTaskID: UUID
+        let submittedURLString: String? = (caseURL(draft.action))
+
         if let existing = editingTask {
             var updated = existing
-            updated.name = finalName
-            updated.trigger = trigger
-            updated.action = action
-            updated.isVoiceAnnouncementEnabled = voiceEnabled
-            if case .countdown(let totalSeconds) = trigger {
+            updated.name = draft.name
+            updated.trigger = draft.trigger
+            updated.action = draft.action
+            updated.isVoiceAnnouncementEnabled = draft.voiceEnabled
+            updated.urlTitle = capturedURLTitle
+            if case .countdown(let totalSeconds) = draft.trigger {
                 updated.countdownRemainingSeconds = totalSeconds
             }
             scheduler.updateTask(updated)
+            targetTaskID = updated.id
             editingTask = nil
         } else {
             let newTask = ScheduleTask(
                 id: UUID(),
-                name: finalName,
-                trigger: trigger,
-                action: action,
+                name: draft.name,
+                trigger: draft.trigger,
+                action: draft.action,
                 isEnabled: true,
                 isPaused: false,
                 createdAt: Date(),
                 lastTriggeredAt: nil,
-                isVoiceAnnouncementEnabled: voiceEnabled
+                isVoiceAnnouncementEnabled: draft.voiceEnabled,
+                urlTitle: capturedURLTitle
             )
             scheduler.addTask(newTask)
+            targetTaskID = newTask.id
+        }
+
+        if let urlStr = submittedURLString, (capturedURLTitle == nil || capturedURLTitle?.isEmpty == true) {
+            Task {
+                guard let fetched = await LinkMetadataService.shared.fetchTitle(for: urlStr) else { return }
+                await MainActor.run {
+                    guard var latest = scheduler.tasks.first(where: { $0.id == targetTaskID }),
+                          case .openURL(let currentURL) = latest.action,
+                          currentURL == urlStr else { return }
+                    latest.urlTitle = fetched
+                    scheduler.updateTask(latest)
+                }
+            }
         }
         
         taskTitle = ""
         parsedTimeResult = nil
+        resolvedURLTitle = nil
         isShowingSuggestions = false
         isVoiceAnnouncementEnabled = false
+        isRepeatEnabled = false
+        selectedWeekdays = TriggerType.allWeekdays
+    }
+
+    private func caseURL(_ action: ActionType) -> String? {
+        if case .openURL(let urlString) = action {
+            return urlString
+        }
+        return nil
     }
     
     // MARK: - 任务标题输入与长文本处理
     private func handleTaskTitleChange(_ newValue: String) {
-        // 1. 若用户在输入框按回车键（末尾或内部检测到换行符），先解析自然语言时间，再触发提交
-        if newValue.hasSuffix("\n") || newValue.hasSuffix("\r") || newValue.contains("\n") {
-            let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleaned.isEmpty {
-                taskTitle = cleaned
-                handleNaturalLanguageInput(cleaned)
-                submitTask()
-                return
-            }
-        }
-        
-        // 2. 长文本规整：将硬换行符转换为统一空格，让输入框自然折行展开，彻底杜绝上方切边被吞
-        let sanitized = newValue
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-        
-        if sanitized != newValue {
-            taskTitle = sanitized
+        // 1. 统一换行符为 \n，保留 Shift+Enter 与多行清单的换行结构
+        let normalized = newValue
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        if normalized != newValue {
+            taskTitle = normalized
             return
         }
-        
-        // 3. 智能检测链接：若粘贴的长文本中包含 URL（如小红书、网页链接），自动提取到链接动作中
-        if let detectedURL = extractFirstURL(from: sanitized) {
+
+        // 2. 智能检测链接：若粘贴的长文本中包含 URL（如小红书、网页链接），自动提取到链接动作中
+        if let detectedURL = extractFirstURL(from: normalized) {
             targetURLString = detectedURL
             if actionKind == .textNotification {
                 actionKind = .openURL
             }
         }
-        
-        isShowingSuggestions = !sanitized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        handleNaturalLanguageInput(sanitized)
+
+        isShowingSuggestions = !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        handleNaturalLanguageInput(normalized)
     }
     
     /// 从长文本中提取首个 http/https 链接
@@ -1331,6 +1540,21 @@ struct QuickTaskCreateView: View {
                 countdownTimeString = String(format: "%02d:%02d", m, s)
             case .daily(let h, let m):
                 selectedMode = .daily
+                if result.isDailyRepeat {
+                    isRepeatEnabled = true
+                    selectedWeekdays = TriggerType.allWeekdays
+                }
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+                comps.hour = h
+                comps.minute = m
+                dailyTime = Calendar.current.date(from: comps) ?? dailyTime
+                dailyTimeString = String(format: "%02d:%02d", h, m)
+            case .weekly(let weekdays, let h, let m):
+                selectedMode = .daily
+                selectedWeekdays = TriggerType.normalizedWeekdays(weekdays)
+                if result.isWeeklyRepeat {
+                    isRepeatEnabled = true
+                }
                 var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
                 comps.hour = h
                 comps.minute = m
@@ -1341,6 +1565,22 @@ struct QuickTaskCreateView: View {
                 intervalMinutes = m
                 intervalSeconds = s
                 intervalTimeString = String(format: "%02d:%02d", m, s)
+            }
+            if let hint = result.actionHint {
+                switch hint {
+                case .soundOnly:
+                    actionKind = .soundOnly
+                case .playAudio(let name, let path):
+                    actionKind = .playAudio
+                    selectedAudioName = name
+                    selectedAudioPath = path
+                case .openURL(let url):
+                    actionKind = .openURL
+                    targetURLString = url
+                }
+            }
+            if result.voiceAnnouncement {
+                isVoiceAnnouncementEnabled = true
             }
         } else {
             parsedTimeResult = nil
@@ -1356,6 +1596,27 @@ struct QuickTaskCreateView: View {
             Text(parsed.summaryText)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(.accentColor)
+            if let hint = parsed.actionHint {
+                switch hint {
+                case .soundOnly:
+                    Text("· 声音通知")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                case .playAudio(let name, _):
+                    Text("· 播放\(name)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                case .openURL:
+                    Text("· 打开链接")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+            }
+            if parsed.voiceAnnouncement {
+                Text("· 语音播报")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
             if !parsed.cleanedTitle.isEmpty {
                 Text("· \(parsed.cleanedTitle)")
                     .font(.system(size: 11))
@@ -1548,6 +1809,102 @@ private struct UnifiedTimeStepperView: View {
                 onSubmit()
                 onPlus()
             }
+        }
+    }
+}
+
+/// 监听本地键盘回车事件，支持在聚焦的多行文本框内通过 Shift+Return 插入换行符。
+enum MultilineReturnMonitor {
+    static func install(
+        isFocused: @escaping () -> Bool,
+        onInsertNewlineFallback: @escaping () -> Void,
+        onSubmit: (() -> Void)? = nil
+    ) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let isReturn = event.keyCode == 36 || event.keyCode == 76
+            guard isReturn, isFocused() else { return event }
+
+            let textView = (event.window?.firstResponder as? NSTextView)
+                ?? (NSApp.keyWindow?.firstResponder as? NSTextView)
+
+            // 输入法组字期间放行回车，避免打断候选词确认
+            if let textView, textView.hasMarkedText() {
+                return event
+            }
+
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags.intersection([.command, .option, .control]).isEmpty else {
+                return event
+            }
+
+            if flags.contains(.shift) {
+                if let textView {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                } else {
+                    onInsertNewlineFallback()
+                }
+                return nil
+            }
+
+            if let onSubmit {
+                onSubmit()
+                return nil
+            }
+
+            return event
+        }
+    }
+
+    static func remove(_ monitor: inout Any?) {
+        if let active = monitor {
+            NSEvent.removeMonitor(active)
+            monitor = nil
+        }
+    }
+}
+
+// MARK: - 共享星期选择器
+struct WeekdayPickerRow: View {
+    @Binding var selectedWeekdays: [Int]
+    var accentColor: Color = .indigo
+    
+    // 按周一到周日顺序展示
+    private let orderedWeekdays: [(id: Int, label: String)] = [
+        (2, "一"), (3, "二"), (4, "三"), (5, "四"), (6, "五"), (7, "六"), (1, "日")
+    ]
+    
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(orderedWeekdays, id: \.id) { item in
+                let isSelected = selectedWeekdays.contains(item.id)
+                Button(action: {
+                    toggleWeekday(item.id)
+                }) {
+                    Text(item.label)
+                        .font(.system(size: 11, weight: isSelected ? .bold : .medium))
+                        .frame(width: 24, height: 22)
+                        .foregroundColor(isSelected ? accentColor : .secondary)
+                        .background(isSelected ? accentColor.opacity(0.15) : Color.primary.opacity(0.04))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(isSelected ? accentColor.opacity(0.4) : Color.clear, lineWidth: 0.8)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+    
+    private func toggleWeekday(_ day: Int) {
+        if selectedWeekdays.contains(day) {
+            // 至少保留一天，避免空选
+            if selectedWeekdays.count > 1 {
+                selectedWeekdays = TriggerType.normalizedWeekdays(selectedWeekdays.filter { $0 != day })
+            }
+        } else {
+            selectedWeekdays = TriggerType.normalizedWeekdays(selectedWeekdays + [day])
         }
     }
 }

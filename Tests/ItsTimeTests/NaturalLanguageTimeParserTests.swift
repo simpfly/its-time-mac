@@ -159,4 +159,83 @@ final class NaturalLanguageTimeParserTests: XCTestCase {
             XCTAssertNotNil(res, "Failed to parse: \(input)")
         }
     }
+
+    func testActionVoiceChecklistAndEnglishParsing() {
+        let resAudio = parser.parse("每天 15:30 播放眼保健操")
+        XCTAssertEqual(resAudio?.mode, .daily(hour: 15, minute: 30))
+        XCTAssertEqual(resAudio?.isDailyRepeat, true)
+        XCTAssertEqual(resAudio?.actionHint, .playAudio(name: "眼保健操", path: "Resources/Audio/眼保健操.mp3"))
+
+        let resURL = parser.parse("10分钟后打开 https://example.com/workout")
+        XCTAssertEqual(resURL?.mode, .countdown(minutes: 10, seconds: 0))
+        XCTAssertEqual(resURL?.actionHint, .openURL(url: "https://example.com/workout"))
+
+        let resVoice = parser.parse("一刻钟后语音播报喝水")
+        XCTAssertEqual(resVoice?.mode, .countdown(minutes: 15, seconds: 0))
+        XCTAssertEqual(resVoice?.voiceAnnouncement, true)
+        XCTAssertEqual(resVoice?.cleanedTitle, "喝水")
+
+        let resEnglish = parser.parse("every 45 mins stretch")
+        XCTAssertEqual(resEnglish?.mode, .interval(minutes: 45, seconds: 0))
+        XCTAssertEqual(resEnglish?.cleanedTitle, "stretch")
+
+        let multiLine = """
+        10分钟后
+        1. 喝水
+        2. 远眺 20 秒
+        """
+        let resChecklist = parser.parse(multiLine)
+        XCTAssertEqual(resChecklist?.mode, .countdown(minutes: 10, seconds: 0))
+        XCTAssertEqual(resChecklist?.cleanedTitle, "1. 喝水\n2. 远眺 20 秒")
+    }
+    
+    // MARK: - 每周定时解析测试
+    func testWeeklyParsing() {
+        let res1 = parser.parse("每周一 9点开会")
+        XCTAssertEqual(res1?.mode, .weekly(weekdays: [2], hour: 9, minute: 0))
+        XCTAssertEqual(res1?.isWeeklyRepeat, true)
+        XCTAssertEqual(res1?.cleanedTitle, "开会")
+        XCTAssertEqual(res1?.summaryText, "每周一 09:00")
+        
+        let res2 = parser.parse("每星期三下午3点半 复盘")
+        XCTAssertEqual(res2?.mode, .weekly(weekdays: [4], hour: 15, minute: 30))
+        XCTAssertEqual(res2?.isWeeklyRepeat, true)
+        XCTAssertEqual(res2?.cleanedTitle, "复盘")
+        
+        let res3 = parser.parse("每周一、三、五 10:00 站会")
+        XCTAssertEqual(res3?.mode, .weekly(weekdays: [2, 4, 6], hour: 10, minute: 0))
+        XCTAssertEqual(res3?.isWeeklyRepeat, true)
+        XCTAssertEqual(res3?.cleanedTitle, "站会")
+        XCTAssertEqual(res3?.summaryText, "每周一、三、五 10:00")
+        
+        let res4 = parser.parse("每周工作日 9:30 打卡")
+        XCTAssertEqual(res4?.mode, .weekly(weekdays: [2, 3, 4, 5, 6], hour: 9, minute: 30))
+        XCTAssertEqual(res4?.isWeeklyRepeat, true)
+        XCTAssertEqual(res4?.cleanedTitle, "打卡")
+        
+        let res5 = parser.parse("每周末 10点 运动")
+        XCTAssertEqual(res5?.mode, .weekly(weekdays: [7, 1], hour: 10, minute: 0))
+        XCTAssertEqual(res5?.isWeeklyRepeat, true)
+        XCTAssertEqual(res5?.cleanedTitle, "运动")
+        
+        // 不带 "每" 的星期表达 -> 解析出星期与时刻，但 isWeeklyRepeat 为 false（单次）
+        let resOnce = parser.parse("周五 15:00 提交周报")
+        XCTAssertEqual(resOnce?.mode, .weekly(weekdays: [6], hour: 15, minute: 0))
+        XCTAssertEqual(resOnce?.isWeeklyRepeat, false)
+        XCTAssertEqual(resOnce?.cleanedTitle, "提交周报")
+        
+        // 英文每周表达
+        let resEn = parser.parse("every Monday 9am sync")
+        XCTAssertEqual(resEn?.mode, .weekly(weekdays: [2], hour: 9, minute: 0))
+        XCTAssertEqual(resEn?.isWeeklyRepeat, true)
+        XCTAssertEqual(resEn?.cleanedTitle, "sync")
+        
+        let resEnMulti = parser.parse("every Mon, Wed, Fri 14:30 standup")
+        XCTAssertEqual(resEnMulti?.mode, .weekly(weekdays: [2, 4, 6], hour: 14, minute: 30))
+        XCTAssertEqual(resEnMulti?.isWeeklyRepeat, true)
+        XCTAssertEqual(resEnMulti?.cleanedTitle, "standup")
+        
+        // 不带时刻的标题不应误触发
+        XCTAssertNil(parser.parse("写每周总结"))
+    }
 }

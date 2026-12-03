@@ -20,9 +20,11 @@ struct TaskEditorSheet: View {
     @State private var countdownMinutes: Int = 25
     @State private var countdownSeconds: Int = 0
     
-    // 每日定时参数
+    // 定时参数（默认单次，可开启重复并选择星期）
     @State private var dailyHour: Int = 9
     @State private var dailyMinute: Int = 30
+    @State private var isRepeatEnabled: Bool = false
+    @State private var selectedWeekdays: [Int] = TriggerType.allWeekdays
     @State private var dailyPickerDate: Date = {
         var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         comps.hour = 9
@@ -58,9 +60,12 @@ struct TaskEditorSheet: View {
     
     // 链接参数
     @State private var urlString: String = "https://"
+    @State private var resolvedURLTitle: String? = nil
     
     // 自然语言时间识别结果
     @State private var parsedTimeResult: ParsedTimeResult? = nil
+    @FocusState private var isNameFocused: Bool
+    @State private var shiftReturnMonitor: Any? = nil
     
     // 试听状态：直接响应音频服务实际播放状态
     private var isPreviewing: Bool {
@@ -265,14 +270,17 @@ struct TaskEditorSheet: View {
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 13))
                                     .lineLimit(1...5)
+                                    .focused($isNameFocused)
                                     .padding(.trailing, name.isEmpty ? 0 : 20)
                                     .onChange(of: name) { val in
-                                        let sanitized = val.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                                        if sanitized != val {
-                                            name = sanitized
+                                        let normalized = val
+                                            .replacingOccurrences(of: "\r\n", with: "\n")
+                                            .replacingOccurrences(of: "\r", with: "\n")
+                                        if normalized != val {
+                                            name = normalized
                                             return
                                         }
-                                        handleNaturalLanguageInput(sanitized)
+                                        handleNaturalLanguageInput(normalized)
                                     }
                                 
                                 if !name.isEmpty {
@@ -352,6 +360,15 @@ struct TaskEditorSheet: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: triggerMode)
         .onAppear {
             populateData()
+            if shiftReturnMonitor == nil {
+                shiftReturnMonitor = MultilineReturnMonitor.install(
+                    isFocused: { isNameFocused },
+                    onInsertNewlineFallback: { name += "\n" }
+                )
+            }
+        }
+        .onDisappear {
+            MultilineReturnMonitor.remove(&shiftReturnMonitor)
         }
     }
     
@@ -372,7 +389,11 @@ struct TaskEditorSheet: View {
                 let total = countdownMinutes * 60 + countdownSeconds
                 return total >= 60 ? "\(countdownMinutes) 分钟" : "\(total) 秒"
             case 1:
-                return String(format: "%02d:%02d 提醒", dailyHour, dailyMinute)
+                if isRepeatEnabled {
+                    return String(format: "%@ %02d:%02d 提醒", TriggerType.formatWeekdays(selectedWeekdays), dailyHour, dailyMinute)
+                } else {
+                    return String(format: "%02d:%02d 单次提醒", dailyHour, dailyMinute)
+                }
             case 2:
                 let total = intervalMinutes * 60 + intervalSeconds
                 if total < 60 {
@@ -565,8 +586,8 @@ struct TaskEditorSheet: View {
                 }
             }
             
-            // 原生时间输入器 (居中放大展示，支持直接键入数字与上下箭头键)
-            HStack {
+            // 原生时间输入器 + 重复开关
+            HStack(spacing: 8) {
                 Spacer()
                 DatePicker("", selection: $dailyPickerDate, displayedComponents: .hourAndMinute)
                     .datePickerStyle(.stepperField)
@@ -577,10 +598,48 @@ struct TaskEditorSheet: View {
                         dailyHour = comps.hour ?? 9
                         dailyMinute = comps.minute ?? 0
                     }
+                repeatToggleButton
                 Spacer()
             }
             .padding(.vertical, 4)
+            
+            if isRepeatEnabled {
+                HStack {
+                    Spacer()
+                    WeekdayPickerRow(selectedWeekdays: $selectedWeekdays, accentColor: .accentColor)
+                        .fixedSize()
+                    Spacer()
+                }
+            }
         }
+    }
+    
+    private var repeatToggleButton: some View {
+        Button(action: {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isRepeatEnabled.toggle()
+                if isRepeatEnabled && selectedWeekdays.isEmpty {
+                    selectedWeekdays = TriggerType.allWeekdays
+                }
+            }
+        }) {
+            Text("重复")
+                .font(.system(size: 11, weight: isRepeatEnabled ? .semibold : .medium))
+                .foregroundColor(isRepeatEnabled ? .accentColor : .secondary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(isRepeatEnabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            isRepeatEnabled ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12),
+                            lineWidth: 0.8
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .floatingTooltip(isRepeatEnabled ? "重复：开" : "点击开启重复")
     }
     
     // 3. 循环间隔交互选择器 (支持分秒双调控)
@@ -888,15 +947,18 @@ struct TaskEditorSheet: View {
     
     // MARK: - URL 配置
     private var urlConfigView: some View {
-        HStack {
-            TextField("网址 (例如: zoom.us)", text: $urlString)
-                .textFieldStyle(.roundedBorder)
-            Button("测试") {
-                let (url, _) = ScheduleTask.sanitizeURLString(urlString)
-                if let u = url { NSWorkspace.shared.open(u) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("网址 (例如: zoom.us)", text: $urlString)
+                    .textFieldStyle(.roundedBorder)
+                Button("测试") {
+                    let (url, _) = ScheduleTask.sanitizeURLString(urlString)
+                    if let u = url { NSWorkspace.shared.open(u) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            LinkTitlePreviewRow(urlString: urlString, resolvedTitle: $resolvedURLTitle)
         }
         .padding(10)
         .glassCard(cornerRadius: 8)
@@ -970,6 +1032,13 @@ struct TaskEditorSheet: View {
             countdownSeconds = totalSeconds % 60
         case .daily(let hour, let minute):
             triggerMode = 1
+            isRepeatEnabled = true
+            selectedWeekdays = TriggerType.allWeekdays
+            setDaily(hour: hour, minute: minute)
+        case .weekly(let weekdays, let hour, let minute):
+            triggerMode = 1
+            isRepeatEnabled = true
+            selectedWeekdays = TriggerType.normalizedWeekdays(weekdays)
             setDaily(hour: hour, minute: minute)
         case .interval(let totalSec):
             triggerMode = 2
@@ -1004,6 +1073,7 @@ struct TaskEditorSheet: View {
         case .openURL(let url):
             actionTypeIndex = 3
             urlString = url
+            resolvedURLTitle = task.urlTitle
         }
     }
     
@@ -1022,7 +1092,19 @@ struct TaskEditorSheet: View {
             case .countdown(let m, let s):
                 trigger = .countdown(totalSeconds: max(1, m * 60 + s))
             case .daily(let h, let m):
-                trigger = .daily(hour: h, minute: m)
+                let repeating = isRepeatEnabled || parsed.isDailyRepeat
+                let days = parsed.isDailyRepeat ? TriggerType.allWeekdays : selectedWeekdays
+                trigger = TriggerType.timedTrigger(isRepeating: repeating, weekdays: days, hour: h, minute: m)
+            case .weekly(let weekdays, let h, let m):
+                let days = selectedWeekdays.isEmpty ? weekdays : TriggerType.normalizedWeekdays(selectedWeekdays)
+                let repeating = isRepeatEnabled || parsed.isWeeklyRepeat
+                trigger = TriggerType.timedTrigger(
+                    isRepeating: repeating,
+                    weekdays: days,
+                    hour: h,
+                    minute: m,
+                    fallbackOnceWeekdays: days
+                )
             case .interval(let m, let s):
                 trigger = .interval(intervalSeconds: max(5, m * 60 + s))
             }
@@ -1032,7 +1114,12 @@ struct TaskEditorSheet: View {
                 let total = max(1, countdownMinutes * 60 + countdownSeconds)
                 trigger = .countdown(totalSeconds: total)
             case 1:
-                trigger = .daily(hour: dailyHour, minute: dailyMinute)
+                trigger = TriggerType.timedTrigger(
+                    isRepeating: isRepeatEnabled,
+                    weekdays: selectedWeekdays,
+                    hour: dailyHour,
+                    minute: dailyMinute
+                )
             case 2:
                 let total = max(5, intervalMinutes * 60 + intervalSeconds)
                 trigger = .interval(intervalSeconds: total)
@@ -1080,6 +1167,7 @@ struct TaskEditorSheet: View {
         task.trigger = trigger
         task.action = action
         task.isVoiceAnnouncementEnabled = (actionTypeIndex == 2) ? false : isVoiceAnnouncementEnabled
+        task.urlTitle = (actionTypeIndex == 3) ? resolvedURLTitle : nil
         if case .countdown(let secs) = trigger {
             task.countdownRemainingSeconds = secs
         }
@@ -1091,6 +1179,20 @@ struct TaskEditorSheet: View {
                 scheduler.updateTask(task)
             } else {
                 scheduler.addTask(task)
+            }
+            if case .openURL(let savedURL) = task.action,
+               (task.urlTitle == nil || task.urlTitle?.isEmpty == true) {
+                let savedID = task.id
+                Task {
+                    guard let fetched = await LinkMetadataService.shared.fetchTitle(for: savedURL) else { return }
+                    await MainActor.run {
+                        guard var latest = scheduler.tasks.first(where: { $0.id == savedID }),
+                              case .openURL(let currentURL) = latest.action,
+                              currentURL == savedURL else { return }
+                        latest.urlTitle = fetched
+                        scheduler.updateTask(latest)
+                    }
+                }
             }
         }
         
@@ -1108,6 +1210,17 @@ struct TaskEditorSheet: View {
                 countdownSeconds = s
             case .daily(let h, let m):
                 triggerMode = 1
+                if result.isDailyRepeat {
+                    isRepeatEnabled = true
+                    selectedWeekdays = TriggerType.allWeekdays
+                }
+                setDaily(hour: h, minute: m)
+            case .weekly(let weekdays, let h, let m):
+                triggerMode = 1
+                selectedWeekdays = TriggerType.normalizedWeekdays(weekdays)
+                if result.isWeeklyRepeat {
+                    isRepeatEnabled = true
+                }
                 setDaily(hour: h, minute: m)
             case .interval(let m, let s):
                 triggerMode = 2

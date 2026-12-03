@@ -6,9 +6,31 @@ import CoreAudio
 /// 全屏应用与语音会议检测器（零辅助功能权限开销）
 public enum InterruptionGuard {
     
+    /// 屏幕未活跃判定阈值（秒），与屏幕使用时间闲置阈值保持一致
+    @MainActor public static var screenInactiveThresholdSeconds: TimeInterval {
+        ScreenTimeTrackerService.idleThresholdSeconds
+    }
+    
+    /// 测试注入钩子：覆盖屏幕未活跃检测结果
+    @MainActor internal static var isScreenInactiveOverride: (() -> Bool)?
+    
     /// 检查当前是否处于应避让状态（全屏应用或麦克风活跃）
     public static func shouldAvoidNow() -> Bool {
         return isFullScreenAppActive() || isMicrophoneActive()
+    }
+    
+    /// 检查当前屏幕是否处于未活跃状态（息屏/锁屏，或键鼠无操作达到阈值且未在播放音视频）
+    @MainActor
+    public static func isScreenInactiveNow() -> Bool {
+        if let override = isScreenInactiveOverride {
+            return override()
+        }
+        if SchedulerEngine.shared.isScreenOrSessionLocked {
+            return true
+        }
+        let idleSeconds = ScreenTimeTrackerService.shared.getSystemIdleSeconds()
+        let isPlayingAudio = ScreenTimeTrackerService.shared.isAudioOutputActive()
+        return idleSeconds >= screenInactiveThresholdSeconds && !isPlayingAudio
     }
     
     /// 检测当前前台是否存在覆盖整个屏幕的非系统桌面窗口

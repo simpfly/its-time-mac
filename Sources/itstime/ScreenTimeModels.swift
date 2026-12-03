@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 /// 统计时间维度
 public enum TimeScope: String, CaseIterable, Identifiable {
@@ -77,6 +78,22 @@ public struct EventTriggerRecord: Identifiable, Codable, Equatable {
         let trimmed = taskName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? (fallbackId?.uuidString ?? "") : trimmed
     }
+
+    /// 为同一任务下的单个清单子项生成确定性 UUID，保证当日多次触发可稳定累加到同一条统计记录
+    public static func checklistItemKey(taskId: UUID, itemText: String) -> UUID {
+        let normalized = itemText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digest = Array(SHA256.hash(data: Data("\(taskId.uuidString)::\(normalized)".utf8)))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        let tuple: uuid_t = (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        )
+        return UUID(uuid: tuple)
+    }
     
     /// 将同一事件名称（不同 UUID）的触发记录合并并按总次数倒序排列
     public static func mergeByTaskName<S: Sequence>(_ events: S) -> [EventTriggerRecord] where S.Element == EventTriggerRecord {
@@ -135,6 +152,7 @@ public struct PastEventLogItem: Identifiable, Codable, Equatable {
     public var kindString: String // countdown, daily, interval, once, calendar
     public var actionDesc: String
     public var isIgnored: Bool?
+    public var checklistItemIds: [UUID]?
     
     public var effectiveIsIgnored: Bool { isIgnored ?? false }
     
@@ -146,7 +164,8 @@ public struct PastEventLogItem: Identifiable, Codable, Equatable {
         timestamp: Date = Date(),
         kindString: String = "once",
         actionDesc: String = "",
-        isIgnored: Bool? = nil
+        isIgnored: Bool? = nil,
+        checklistItemIds: [UUID]? = nil
     ) {
         self.id = id
         self.taskId = taskId
@@ -156,6 +175,7 @@ public struct PastEventLogItem: Identifiable, Codable, Equatable {
         self.kindString = kindString
         self.actionDesc = actionDesc
         self.isIgnored = isIgnored
+        self.checklistItemIds = checklistItemIds
     }
 }
 

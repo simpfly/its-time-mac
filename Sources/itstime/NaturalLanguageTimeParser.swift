@@ -1,9 +1,16 @@
 import Foundation
 
+public enum ParsedActionHint: Equatable {
+    case soundOnly
+    case playAudio(name: String, path: String)
+    case openURL(url: String)
+}
+
 public struct ParsedTimeResult: Equatable {
     public enum TargetMode: Equatable {
         case countdown(minutes: Int, seconds: Int)
         case daily(hour: Int, minute: Int)
+        case weekly(weekdays: [Int], hour: Int, minute: Int)
         case interval(minutes: Int, seconds: Int)
     }
     
@@ -11,12 +18,29 @@ public struct ParsedTimeResult: Equatable {
     public let cleanedTitle: String
     public let matchedText: String
     public let summaryText: String
+    public let actionHint: ParsedActionHint?
+    public let voiceAnnouncement: Bool
+    public let isDailyRepeat: Bool
+    public let isWeeklyRepeat: Bool
     
-    public init(mode: TargetMode, cleanedTitle: String, matchedText: String, summaryText: String) {
+    public init(
+        mode: TargetMode,
+        cleanedTitle: String,
+        matchedText: String,
+        summaryText: String,
+        actionHint: ParsedActionHint? = nil,
+        voiceAnnouncement: Bool = false,
+        isDailyRepeat: Bool = false,
+        isWeeklyRepeat: Bool = false
+    ) {
         self.mode = mode
         self.cleanedTitle = cleanedTitle
         self.matchedText = matchedText
         self.summaryText = summaryText
+        self.actionHint = actionHint
+        self.voiceAnnouncement = voiceAnnouncement
+        self.isDailyRepeat = isDailyRepeat
+        self.isWeeklyRepeat = isWeeklyRepeat
     }
 }
 
@@ -26,34 +50,294 @@ public final class NaturalLanguageTimeParser {
     
     public init() {}
     
-    /// 解析输入文本，返回识别出的时间模式与净化后的标题
+    /// 解析输入文本，返回识别出的时间模式、净化后的标题与动作提示
     public func parse(_ text: String) -> ParsedTimeResult? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         
-        // 优先级 1: 循环间隔（包含 "每" 或 "每隔"）
-        if let intervalResult = parseInterval(trimmed) {
-            return intervalResult
+        // 多行清单保护：将 1. / 2. / - 开头的清单行单独保留，仅对非清单行提取时间与动作指令
+        let lines = trimmed.components(separatedBy: .newlines)
+        let hasMultiLine = lines.count > 1
+        var nonChecklistLines: [String] = []
+        var checklistLines: [String] = []
+        if hasMultiLine {
+            for line in lines {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if isChecklistLine(t) {
+                    checklistLines.append(line)
+                } else {
+                    nonChecklistLines.append(line)
+                }
+            }
         }
         
-        // 优先级 2: 每日定时 / 钟点时刻（包含 "每天" 或 "点/分/时段词" 或 "HH:mm"）
-        if let dailyResult = parseDailyTime(trimmed) {
-            return dailyResult
+        let targetForParsing = (!checklistLines.isEmpty)
+            ? nonChecklistLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmed
+        guard !targetForParsing.isEmpty else { return nil }
+        
+        // 优先级 1: 每周固定星期N + 时刻（需在 parseInterval 之前，避免 "每周..." 被误判为间隔循环）
+        var baseResult = parseWeeklyTime(targetForParsing)
+        // 优先级 2: 循环间隔（包含 "每" / "每隔" / "every"）
+        if baseResult == nil {
+            baseResult = parseInterval(targetForParsing)
+        }
+        // 优先级 3: 每日定时 / 钟点时刻
+        if baseResult == nil {
+            baseResult = parseDailyTime(targetForParsing)
+        }
+        // 优先级 4: 倒计时 / 相对时长
+        if baseResult == nil {
+            baseResult = parseCountdown(targetForParsing)
         }
         
-        // 优先级 3: 倒计时 / 相对时长（包含 "分钟"、"秒"、"小时"、"后"、"m"、"s" 等）
-        if let countdownResult = parseCountdown(trimmed) {
-            return countdownResult
+        guard let result = baseResult else { return nil }
+        
+        let (titleAfterAction, actionHint, voiceOn) = extractActionAndVoice(from: result.cleanedTitle)
+        let mergedTitle: String
+        if checklistLines.isEmpty {
+            mergedTitle = titleAfterAction
+        } else if titleAfterAction.isEmpty {
+            mergedTitle = checklistLines.joined(separator: "\n")
+        } else {
+            mergedTitle = ([titleAfterAction] + checklistLines).joined(separator: "\n")
+        }
+        
+        let dailyFlag = result.isDailyRepeat
+            || result.matchedText.contains("每天")
+            || result.matchedText.contains("每日")
+            || result.matchedText.lowercased().contains("daily")
+            || result.matchedText.lowercased().contains("every day")
+        
+        return ParsedTimeResult(
+            mode: result.mode,
+            cleanedTitle: mergedTitle,
+            matchedText: result.matchedText,
+            summaryText: result.summaryText,
+            actionHint: actionHint,
+            voiceAnnouncement: voiceOn,
+            isDailyRepeat: dailyFlag,
+            isWeeklyRepeat: result.isWeeklyRepeat
+        )
+    }
+
+    private func isChecklistLine(_ line: String) -> Bool {
+        if line.hasPrefix("-") {
+            return !line.dropFirst().trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        if let dotIndex = line.firstIndex(of: "."), dotIndex > line.startIndex {
+            let prefix = line[..<dotIndex]
+            if prefix.allSatisfy(\.isNumber) {
+                let afterDot = line.index(after: dotIndex)
+                if afterDot < line.endIndex, line[afterDot].isNumber { return false }
+                return !line[afterDot...].trimmingCharacters(in: .whitespaces).isEmpty
+            }
+        }
+        return false
+    }
+
+    private func extractActionAndVoice(from title: String) -> (cleanedTitle: String, actionHint: ParsedActionHint?, voice: Bool) {
+        var text = title
+        var actionHint: ParsedActionHint? = nil
+        var voice = false
+        
+        // 1. 识别 URL (https://... / http://...)
+        if let urlRegex = try? NSRegularExpression(pattern: #"https?://[^\s]+"#, options: .caseInsensitive),
+           let match = urlRegex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)),
+           let range = Range(match.range, in: text) {
+            let urlStr = String(text[range])
+            actionHint = .openURL(url: urlStr)
+            text.removeSubrange(range)
+            for kw in ["打开链接", "打开网址", "打开", "链接"] {
+                text = text.replacingOccurrences(of: kw, with: " ")
+            }
+        }
+        
+        // 2. 识别语音播报开关
+        for kw in ["语音播报", "语音提醒", "语音读出", "读出来"] {
+            if text.contains(kw) {
+                voice = true
+                text = text.replacingOccurrences(of: kw, with: " ")
+            }
+        }
+        
+        // 3. 识别内置音频（需带动作意图词或直接命中音频名称）
+        if actionHint == nil {
+            if text.contains("眼保健操") && (text.contains("播放") || text.contains("播") || text.contains("放") || text.contains("做")) {
+                actionHint = .playAudio(name: "眼保健操", path: "Resources/Audio/眼保健操.mp3")
+                for kw in ["播放眼保健操", "播眼保健操", "放眼保健操"] {
+                    text = text.replacingOccurrences(of: kw, with: " ")
+                }
+            } else if text.contains("八段锦") {
+                actionHint = .playAudio(name: "八段锦口令", path: "Resources/Audio/健身气功八段锦口令.mp3")
+                for kw in ["播放健身气功八段锦口令", "播放八段锦口令", "播放八段锦", "播八段锦", "放八段锦"] {
+                    text = text.replacingOccurrences(of: kw, with: " ")
+                }
+            }
+        }
+        
+        // 4. 识别声音通知
+        if actionHint == nil {
+            for kw in ["声音通知", "声音提醒", "只响铃", "响铃", "铃声"] {
+                if text.contains(kw) {
+                    actionHint = .soundOnly
+                    text = text.replacingOccurrences(of: kw, with: " ")
+                    break
+                }
+            }
+        }
+        
+        let cleaned = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,，、:：—"))
+        return (cleaned, actionHint, voice)
+    }
+    
+    // MARK: - 0. 每周固定星期N解析 (Weekly)
+    private func parseWeeklyTime(_ text: String) -> ParsedTimeResult? {
+        guard let weekdayMatch = matchWeekdayExpression(in: text) else {
+            return nil
+        }
+        
+        // 用非空白占位符等长替换星期表达，确保时刻匹配的 range 不与星期 range 重叠且坐标完全一致
+        var remainder = text
+        if let r = Range(weekdayMatch.range, in: text) {
+            let placeholder = String(repeating: "\u{FFFC}", count: r.upperBound.utf16Offset(in: text) - r.lowerBound.utf16Offset(in: text))
+            remainder.replaceSubrange(r, with: placeholder)
+        }
+        
+        guard let clock = extractClockTime(from: remainder) else {
+            return nil
+        }
+        
+        let timeStr = String(format: "%02d:%02d", clock.hour, clock.minute)
+        let summaryPrefix: String
+        if weekdayMatch.isRepeat {
+            summaryPrefix = TriggerType.formatWeekdays(weekdayMatch.weekdays)
+        } else {
+            let names = weekdayMatch.weekdays.map { "周" + TriggerType.shortWeekdayName(for: $0) }
+            summaryPrefix = names.joined(separator: "、")
+        }
+        
+        let cleaned = cleanTitle(from: text, matchedRanges: [weekdayMatch.range, clock.range])
+        let matchedText = "\(weekdayMatch.matchedText) \(clock.matchedText)"
+        
+        return ParsedTimeResult(
+            mode: .weekly(weekdays: weekdayMatch.weekdays, hour: clock.hour, minute: clock.minute),
+            cleanedTitle: cleaned,
+            matchedText: matchedText,
+            summaryText: "\(summaryPrefix) \(timeStr)",
+            isWeeklyRepeat: weekdayMatch.isRepeat
+        )
+    }
+    
+    private struct WeekdayMatch {
+        let weekdays: [Int]
+        let isRepeat: Bool
+        let range: NSRange
+        let matchedText: String
+    }
+    
+    private func matchWeekdayExpression(in text: String) -> WeekdayMatch? {
+        // 1. 中文星期表达: 每周一 / 每星期三、五 / 每礼拜五 / 每周末 / 每周工作日 / 周三 / 下周一
+        // 注意：数字 1-7 必须排除后面紧跟数字或时间单位（如 "10:00"、"15点"），避免把时刻数字误吃进星期列表
+        let cnDayUnit = #"(?:[一二三四五六日天末]|[1-7](?![0-9:：点时分]))"#
+        let cnSep = #"(?:\s*[、,，/和及与]\s*(?:周|星期|礼拜)?|\s*(?:周|星期|礼拜))"#
+        let cnPattern = #"(每周|每星期|每礼拜|下周|下星期|下礼拜|本周|这周|周|星期|礼拜)\s*(工作日|周末|"# + cnDayUnit + #"(?:"# + cnSep + cnDayUnit + #"|[一二三四五六日天末])*)"#
+        if let regex = try? NSRegularExpression(pattern: cnPattern, options: .caseInsensitive),
+           let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)),
+           let prefixRange = Range(match.range(at: 1), in: text),
+           let bodyRange = Range(match.range(at: 2), in: text) {
+            let prefix = String(text[prefixRange])
+            let body = String(text[bodyRange])
+            let normalizedBody = (prefix.hasSuffix("周") && body == "末") ? "周末" : body
+            let weekdays = parseChineseWeekdays(normalizedBody)
+            if !weekdays.isEmpty {
+                let isRepeat = prefix.hasPrefix("每")
+                let matched = (text as NSString).substring(with: match.range)
+                return WeekdayMatch(weekdays: weekdays, isRepeat: isRepeat, range: match.range, matchedText: matched)
+            }
+        }
+        
+        // 2. 英文星期表达: every Monday / every Mon, Wed, Fri / every weekday / on Friday
+        let enToken = #"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|weekdays?|weekends?)"#
+        let enPattern = #"(?:(every|next|on)\s+)?("# + enToken + #"(?:\s*(?:,|/|&|\band\b)\s*"# + enToken + #")*)(?=\b)"#
+        if let regex = try? NSRegularExpression(pattern: enPattern, options: .caseInsensitive),
+           let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)),
+           let bodyRange = Range(match.range(at: 2), in: text) {
+            let prefix: String
+            if match.range(at: 1).location != NSNotFound, let r = Range(match.range(at: 1), in: text) {
+                prefix = String(text[r]).lowercased()
+            } else {
+                prefix = ""
+            }
+            let body = String(text[bodyRange])
+            let weekdays = parseEnglishWeekdays(body)
+            if !weekdays.isEmpty {
+                let isRepeat = (prefix == "every")
+                let matched = (text as NSString).substring(with: match.range)
+                return WeekdayMatch(weekdays: weekdays, isRepeat: isRepeat, range: match.range, matchedText: matched)
+            }
         }
         
         return nil
     }
     
+    private func parseChineseWeekdays(_ body: String) -> [Int] {
+        if body.contains("工作日") {
+            return [2, 3, 4, 5, 6]
+        }
+        if body.contains("周末") {
+            return [7, 1]
+        }
+        var days: [Int] = []
+        for ch in body {
+            switch ch {
+            case "一", "1": days.append(2)
+            case "二", "2": days.append(3)
+            case "三", "3": days.append(4)
+            case "四", "4": days.append(5)
+            case "五", "5": days.append(6)
+            case "六", "6": days.append(7)
+            case "日", "天", "末", "7": days.append(1)
+            default: break
+            }
+        }
+        return TriggerType.normalizedWeekdays(days)
+    }
+    
+    private func parseEnglishWeekdays(_ body: String) -> [Int] {
+        let lower = body.lowercased()
+        var days: [Int] = []
+        let mapping: [(String, [Int])] = [
+            ("weekdays", [2, 3, 4, 5, 6]),
+            ("weekday", [2, 3, 4, 5, 6]),
+            ("weekends", [7, 1]),
+            ("weekend", [7, 1]),
+            ("monday", [2]), ("mon", [2]),
+            ("tuesday", [3]), ("tues", [3]), ("tue", [3]),
+            ("wednesday", [4]), ("wed", [4]),
+            ("thursday", [5]), ("thurs", [5]), ("thur", [5]), ("thu", [5]),
+            ("friday", [6]), ("fri", [6]),
+            ("saturday", [7]), ("sat", [7]),
+            ("sunday", [1]), ("sun", [1])
+        ]
+        // 按单词边界拆分匹配，避免误匹配
+        let tokens = lower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        for token in tokens {
+            if let hit = mapping.first(where: { $0.0 == token }) {
+                days.append(contentsOf: hit.1)
+            }
+        }
+        return TriggerType.normalizedWeekdays(days)
+    }
+    
     // MARK: - 1. 循环间隔解析 (Interval)
     private func parseInterval(_ text: String) -> ParsedTimeResult? {
-        // 匹配 "每" 或 "每隔" 紧随时间
-        // 例: 每30分钟, 每隔1小时, 每半小时, 每45m, 每15秒, 每隔10s
-        let pattern = #"(每隔?|循环)\s*([0-9一二两三四五六七八九十半\.]+\s*(?:小时|个半小时|小时半|分钟|分|秒|h|m|s|min|sec)?(?:\s*[0-9一二两三四五六七八九十半\.]+\s*(?:分钟|分|秒|m|s))?)"#
+        // 匹配 "每" / "每隔" / "every" 紧随时间
+        let pattern = #"(每隔?|循环|every)\s*([0-9一二两三四五六七八九十半\.]+\s*(?:小时|个半小时|小时半|分钟|分|秒|hours?|hrs?|minutes?|mins?|seconds?|secs?|h|m|s)?(?:\s*[0-9一二两三四五六七八九十半\.]+\s*(?:分钟|分|秒|mins?|secs?|m|s))?)"#
         
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
               let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)) else {
@@ -90,7 +374,30 @@ public final class NaturalLanguageTimeParser {
     
     // MARK: - 2. 每日定时时刻解析 (Daily)
     private func parseDailyTime(_ text: String) -> ParsedTimeResult? {
-        // 先检查是否有日期修饰词: 今天/今日/明天/明早/明日/后天/每天/每日
+        guard let clock = extractClockTime(from: text) else {
+            return nil
+        }
+        let cleaned = cleanTitle(from: text, matchedRange: clock.range)
+        let timeStr = String(format: "%02d:%02d", clock.hour, clock.minute)
+        let summary = clock.hasDailyPrefix ? "每天 \(timeStr)" : timeStr
+        return ParsedTimeResult(
+            mode: .daily(hour: clock.hour, minute: clock.minute),
+            cleanedTitle: cleaned,
+            matchedText: clock.matchedText,
+            summaryText: summary
+        )
+    }
+    
+    private struct ClockTimeMatch {
+        let hour: Int
+        let minute: Int
+        let range: NSRange
+        let matchedText: String
+        let hasDailyPrefix: Bool
+    }
+    
+    /// 从文本中提取钟点时刻（支持 HH:mm、英文 am/pm、中文 X点Y分/半/刻）
+    private func extractClockTime(from text: String) -> ClockTimeMatch? {
         // A. 匹配 HH:mm 格式 (例如 9:30, 09:30, 15:45, 18:00, 3:30pm, 10:00am)
         let colonPattern = #"(每天|每日|今天|今日|明天|明早|明日|后天)?\s*(清晨|早晨|早上|上午|中午|下午|傍晚|晚上|夜里|今晚|凌晨)?\s*([0-2]?[0-9])\s*[:：]\s*([0-5][0-9])\s*(am|pm)?"#
         if let regex = try? NSRegularExpression(pattern: colonPattern, options: .caseInsensitive),
@@ -125,13 +432,12 @@ public final class NaturalLanguageTimeParser {
             }
             
             if hour >= 0 && hour < 24 && minute >= 0 && minute < 60 {
-                let cleaned = cleanTitle(from: text, matchedRange: match.range)
-                let timeStr = String(format: "%02d:%02d", hour, minute)
-                return ParsedTimeResult(
-                    mode: .daily(hour: hour, minute: minute),
-                    cleanedTitle: cleaned,
+                return ClockTimeMatch(
+                    hour: hour,
+                    minute: minute,
+                    range: match.range,
                     matchedText: fullMatchedString,
-                    summaryText: "每天 \(timeStr)"
+                    hasDailyPrefix: true
                 )
             }
         }
@@ -152,13 +458,12 @@ public final class NaturalLanguageTimeParser {
             }
             
             if hour >= 0 && hour < 24 {
-                let cleaned = cleanTitle(from: text, matchedRange: match.range)
-                let timeStr = String(format: "%02d:00", hour)
-                return ParsedTimeResult(
-                    mode: .daily(hour: hour, minute: 0),
-                    cleanedTitle: cleaned,
+                return ClockTimeMatch(
+                    hour: hour,
+                    minute: 0,
+                    range: match.range,
                     matchedText: fullMatchedString,
-                    summaryText: "每天 \(timeStr)"
+                    hasDailyPrefix: true
                 )
             }
         }
@@ -209,13 +514,12 @@ public final class NaturalLanguageTimeParser {
                     if hour == 24 { hour = 0 }
                     
                     if hour >= 0 && hour < 24 && minute >= 0 && minute < 60 {
-                        let cleaned = cleanTitle(from: text, matchedRange: match.range)
-                        let timeStr = String(format: "%02d:%02d", hour, minute)
-                        return ParsedTimeResult(
-                            mode: .daily(hour: hour, minute: minute),
-                            cleanedTitle: cleaned,
+                        return ClockTimeMatch(
+                            hour: hour,
+                            minute: minute,
+                            range: match.range,
                             matchedText: fullMatchedString,
-                            summaryText: timeStr
+                            hasDailyPrefix: false
                         )
                     }
                 }
@@ -228,9 +532,8 @@ public final class NaturalLanguageTimeParser {
     // MARK: - 3. 倒计时解析 (Countdown)
     private func parseCountdown(_ text: String) -> ParsedTimeResult? {
         // 支持：
-        // 25分钟后, 25分钟, 1小时30分钟, 半小时后, 1个半小时, 30s后, 45秒, 10m, 1h
-        // 前缀或后缀允许出现: "倒计时", "后", "提醒我"
-        let pattern = #"(?:倒计时)?\s*([0-9一二两三四五六七八九十半\.]+\s*(?:个半小时|小时半|小时|分钟|分|秒|h|m|s|min|sec))(?:\s*([0-9一二两三四五六七八九十半\.]+\s*(?:分钟|分|秒|m|s)))?\s*(?:后|提醒我)?"#
+        // 25分钟后, 25分钟, 1小时30分钟, 半小时后, 一刻钟后, 30s后, in 10 mins
+        let pattern = #"(?:倒计时|in)?\s*([0-9一二两三四五六七八九十半\.]+\s*(?:个半小时|小时半|小时|刻钟|分钟|分|秒|hours?|hrs?|minutes?|mins?|seconds?|secs?|h|m|s)|(?:一|三)刻钟)(?:\s*([0-9一二两三四五六七八九十半\.]+\s*(?:分钟|分|秒|mins?|secs?|m|s)))?\s*(?:后|提醒我)?"#
         
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
             return nil
@@ -245,7 +548,7 @@ public final class NaturalLanguageTimeParser {
             guard !trimmedMatch.isEmpty else { continue }
             
             // 必须包含有效的时间单位，防止误判
-            let hasValidUnit = ["小时", "分", "秒", "h", "m", "s", "min", "sec", "半"].contains {
+            let hasValidUnit = ["小时", "刻钟", "分", "秒", "hour", "hr", "min", "sec", "h", "m", "s", "半"].contains {
                 trimmedMatch.lowercased().contains($0)
             }
             guard hasValidUnit else { continue }
@@ -283,7 +586,13 @@ public final class NaturalLanguageTimeParser {
         
         var totalSeconds = 0
         
-        // 特殊处理 "半小时" / "半个钟" / "半个钟头" / "一小时半"
+        // 特殊处理 "半小时" / "一刻钟" / "三刻钟"
+        if str.contains("三刻钟") {
+            return (45, 0)
+        }
+        if str.contains("一刻钟") {
+            return (15, 0)
+        }
         if str.contains("半小时") || str.contains("半个钟") || str.contains("小时半") {
             if str.contains("1个半小时") || str.contains("一个半小时") || str.contains("1小时半") || str.contains("一小时半") {
                 return (90, 0)
@@ -294,8 +603,8 @@ public final class NaturalLanguageTimeParser {
             return (30, 0)
         }
         
-        // 匹配小时 (X小时 / Xh)
-        let hrRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:个?小时|h)"#, options: .caseInsensitive)
+        // 匹配小时 (X小时 / Xh / X hours)
+        let hrRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:个?小时|hours?|hrs?|h)"#, options: .caseInsensitive)
         if let match = hrRegex?.firstMatch(in: str, options: [], range: NSRange(location: 0, length: str.utf16.count)),
            let r = Range(match.range(at: 1), in: str) {
             let numStr = String(str[r])
@@ -306,8 +615,8 @@ public final class NaturalLanguageTimeParser {
             }
         }
         
-        // 匹配分钟 (X分钟 / X分 / Xm / Xmin)
-        let minRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:分钟|分|min|m)(?!s)"#, options: .caseInsensitive)
+        // 匹配分钟 (X分钟 / X分 / Xm / X mins)
+        let minRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:分钟|分|minutes?|mins?|m(?!s))"#, options: .caseInsensitive)
         if let match = minRegex?.firstMatch(in: str, options: [], range: NSRange(location: 0, length: str.utf16.count)),
            let r = Range(match.range(at: 1), in: str) {
             let numStr = String(str[r])
@@ -318,8 +627,8 @@ public final class NaturalLanguageTimeParser {
             }
         }
         
-        // 匹配秒 (X秒 / Xs / Xsec)
-        let secRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:秒钟|秒|sec|s)"#, options: .caseInsensitive)
+        // 匹配秒 (X秒 / Xs / X secs)
+        let secRegex = try? NSRegularExpression(pattern: #"([0-9一二两三四五六七八九十\.]+)\s*(?:秒钟|秒|seconds?|secs?|s)"#, options: .caseInsensitive)
         if let match = secRegex?.firstMatch(in: str, options: [], range: NSRange(location: 0, length: str.utf16.count)),
            let r = Range(match.range(at: 1), in: str) {
             let numStr = String(str[r])
@@ -407,14 +716,25 @@ public final class NaturalLanguageTimeParser {
     
     // MARK: - 辅助方法：清洗标题
     private func cleanTitle(from originalText: String, matchedRange: NSRange) -> String {
-        guard let r = Range(matchedRange, in: originalText) else { return originalText }
+        cleanTitle(from: originalText, matchedRanges: [matchedRange])
+    }
+    
+    private func cleanTitle(from originalText: String, matchedRanges: [NSRange]) -> String {
         var result = originalText
-        result.removeSubrange(r)
+        // 从后往前移除区间，避免索引偏移
+        let sortedRanges = matchedRanges
+            .filter { $0.location != NSNotFound && $0.length > 0 }
+            .sorted { $0.location > $1.location }
+        for nsRange in sortedRanges {
+            if let r = Range(nsRange, in: result) {
+                result.removeSubrange(r)
+            }
+        }
         
         // 剔除常见的关联前缀后缀，例如 "今天"、"明天"、"后天"、"后"、"提醒我"、"去"、"准备" 等连词
         var cleaned = result.trimmingCharacters(in: .whitespacesAndNewlines)
         let stripKeywords = [
-            "今天", "今日", "明天", "明日", "明早", "后天", "每天", "每日",
+            "今天", "今日", "明天", "明日", "明早", "后天", "每天", "每日", "每周",
             "后", "提醒我", "提醒", "记得", "开始", "到期", "准时"
         ]
         
@@ -433,8 +753,8 @@ public final class NaturalLanguageTimeParser {
             }
         }
         
-        // 去除多余标点与空白
-        cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: " ,，、:：-—"))
+        // 去除多余标点与空白（保留开头的 `-` 以便支持 Checklist 前缀）
+        cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: " ,，、:：—"))
         return cleaned
     }
 }

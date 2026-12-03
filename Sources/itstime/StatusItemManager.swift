@@ -105,9 +105,15 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
             button.imagePosition = .imageLeft
             button.attributedTitle = NSAttributedString(string: "")
         } else if let preAlert = SchedulerEngine.shared.pendingAudioAlert {
+            let isLink: Bool = {
+                if case .openURL = preAlert.task.action { return true }
+                return false
+            }()
+            let tintColor: NSColor = isLink ? .systemBlue : .systemOrange
+            let symbolName = isLink ? "safari.fill" : "bell.badge.waveform.fill"
             let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
-                .applying(.init(paletteColors: [.systemOrange]))
-            button.image = NSImage(systemSymbolName: "bell.badge.waveform.fill", accessibilityDescription: "预告倒计时")?
+                .applying(.init(paletteColors: [tintColor]))
+            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "预告倒计时")?
                 .withSymbolConfiguration(config)
             button.imagePosition = .imageLeft
             
@@ -115,7 +121,7 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
                 string: " \(preAlert.seconds)s",
                 attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
-                    .foregroundColor: NSColor.systemOrange
+                    .foregroundColor: tintColor
                 ]
             )
             button.attributedTitle = attr

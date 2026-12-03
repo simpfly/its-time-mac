@@ -19,7 +19,7 @@ public struct PreferencesView: View {
             }
             .padding(22)
         }
-        .frame(width: 440, height: 370)
+        .frame(width: 440, height: 450)
         .background(.regularMaterial)
         .onAppear {
             launchManager.refreshStatus()
@@ -64,6 +64,23 @@ public struct PreferencesView: View {
                 Divider().padding(.leading, 14)
                 
                 HStack {
+                    Label("每周第一天", systemImage: "calendar")
+                        .font(.system(size: 13))
+                    Spacer()
+                    Picker("", selection: $prefs.firstWeekday) {
+                        Text("周一").tag(2)
+                        Text("周日").tag(1)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 120)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                
+                Divider().padding(.leading, 14)
+                
+                HStack {
                     Label("软件更新", systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13))
                     Spacer()
@@ -89,7 +106,7 @@ public struct PreferencesView: View {
             
             VStack(spacing: 0) {
                 HStack {
-                    Label("音频预告时长", systemImage: "bell.badge.waveform")
+                    Label("触发预告时长", systemImage: "bell.badge.waveform")
                         .font(.system(size: 13))
                     Spacer()
                     Picker("", selection: $prefs.audioPreAlertSeconds) {
@@ -129,6 +146,19 @@ public struct PreferencesView: View {
                         }
                         .controlSize(.small)
                     }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                
+                Divider().padding(.leading, 14)
+                
+                HStack {
+                    Label("屏幕未活跃时跳过提醒", systemImage: "display")
+                        .font(.system(size: 13))
+                    Spacer()
+                    Toggle("", isOn: $prefs.skipWhenScreenInactive)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

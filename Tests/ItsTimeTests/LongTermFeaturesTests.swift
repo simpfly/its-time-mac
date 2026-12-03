@@ -89,4 +89,112 @@ final class LongTermFeaturesTests: XCTestCase {
         let updated = engine.tasks.first { $0.id == task.id }
         XCTAssertEqual(updated?.effectiveTriggerCount ?? 0, 0)
     }
+    
+    func testSkipWhenScreenInactiveDefaultTrueAndPersistence() {
+        let key = "ItsTime_Pref_SkipWhenScreenInactive"
+        let defaults = UserDefaults.standard
+        let hadKey = defaults.object(forKey: key) != nil
+        let originalValue = defaults.bool(forKey: key)
+        defer {
+            if hadKey {
+                defaults.set(originalValue, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        
+        defaults.removeObject(forKey: key)
+        let freshPrefs = AppPreferences()
+        XCTAssertTrue(freshPrefs.skipWhenScreenInactive, "屏幕未活跃时跳过提醒应默认开启")
+        
+        freshPrefs.skipWhenScreenInactive = false
+        let reloadedPrefs = AppPreferences()
+        XCTAssertFalse(reloadedPrefs.skipWhenScreenInactive, "关闭后应持久化保存")
+    }
+    
+    func testScreenInactiveSkipsPreAlertWhenEnabled() {
+        let prefs = AppPreferences.shared
+        let originalSkip = prefs.skipWhenScreenInactive
+        let originalPreAlert = prefs.audioPreAlertSeconds
+        let originalDnd = prefs.dndUntil
+        defer {
+            prefs.skipWhenScreenInactive = originalSkip
+            prefs.audioPreAlertSeconds = originalPreAlert
+            prefs.dndUntil = originalDnd
+            InterruptionGuard.isScreenInactiveOverride = nil
+            AudioPreAlertHUD.shared.dismiss()
+        }
+        
+        prefs.clearDnd()
+        prefs.audioPreAlertSeconds = 5
+        InterruptionGuard.isScreenInactiveOverride = { true }
+        
+        let engine = SchedulerEngine()
+        let audioTask = ScheduleTask(
+            name: "屏幕未活跃跳过测试",
+            trigger: .countdown(totalSeconds: 300),
+            action: .playLocalAudio(
+                filePath: "Resources/Audio/眼保健操.mp3",
+                displayName: "眼保健操",
+                loop: false,
+                volume: 0.8,
+                durationSeconds: nil
+            ),
+            isEnabled: true
+        )
+        engine.addTask(audioTask)
+        defer { engine.deleteTask(byId: audioTask.id) }
+        
+        // 1. 开启跳过：屏幕未活跃时应跳过预告，不弹出 pendingAudioAlert
+        prefs.skipWhenScreenInactive = true
+        engine.startAudioPreAlert(for: audioTask)
+        XCTAssertNil(engine.pendingAudioAlert, "屏幕未活跃且开启跳过时，不应弹出音频预告")
+        XCTAssertEqual(engine.tasks.first(where: { $0.id == audioTask.id })?.effectiveTriggerCount, 1)
+        
+        // 2. 关闭跳过：即使屏幕未活跃，也应正常弹出预告
+        prefs.skipWhenScreenInactive = false
+        engine.startAudioPreAlert(for: audioTask)
+        XCTAssertNotNil(engine.pendingAudioAlert, "关闭跳过后，屏幕未活跃时仍应弹出音频预告")
+        engine.skipAudioPreAlert()
+    }
+    
+    func testFirstWeekdayDefaultMondayAndConfiguredCalendar() {
+        let key = "ItsTime_Pref_FirstWeekday"
+        let defaults = UserDefaults.standard
+        let hadKey = defaults.object(forKey: key) != nil
+        let originalValue = defaults.integer(forKey: key)
+        defer {
+            if hadKey {
+                defaults.set(originalValue, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        
+        defaults.removeObject(forKey: key)
+        let freshPrefs = AppPreferences()
+        XCTAssertEqual(freshPrefs.firstWeekday, 2, "每周第一天应默认设为周一（2）")
+        
+        // 2026-11-30 是周一
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 11
+        comps.day = 30
+        comps.hour = 12
+        let mondayDate = Calendar.current.date(from: comps)!
+        
+        var startOfWeekMon = Date()
+        var intervalMon: TimeInterval = 0
+        _ = freshPrefs.configuredCalendar.dateInterval(of: .weekOfYear, start: &startOfWeekMon, interval: &intervalMon, for: mondayDate)
+        XCTAssertEqual(Calendar.current.component(.day, from: startOfWeekMon), 30, "周一为第一天时，2026-11-30 所在周应从 11/30 开始")
+        
+        freshPrefs.firstWeekday = 1
+        let reloaded = AppPreferences()
+        XCTAssertEqual(reloaded.firstWeekday, 1, "切换为周日后应持久化保存")
+        
+        var startOfWeekSun = Date()
+        var intervalSun: TimeInterval = 0
+        _ = reloaded.configuredCalendar.dateInterval(of: .weekOfYear, start: &startOfWeekSun, interval: &intervalSun, for: mondayDate)
+        XCTAssertEqual(Calendar.current.component(.day, from: startOfWeekSun), 29, "周日为第一天时，2026-11-30 所在周应从 11/29 开始")
+    }
 }

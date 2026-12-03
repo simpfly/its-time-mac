@@ -97,6 +97,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     private var todayRecord: DailyScreenTimeRecord
     private var trackingTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var cancellables = Set<AnyCancellable>()
     
     /// 上次有效计算的时间戳（基于时间差 Delta 准确计算，杜绝单秒 Tick 唤醒能耗）
     internal var lastActiveTimestamp: Date = Date()
@@ -132,6 +133,13 @@ public final class ScreenTimeTrackerService: ObservableObject {
         if enabled {
             startTrackingTimer()
         }
+        AppPreferences.shared.$firstWeekday
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refreshStats()
+            }
+            .store(in: &cancellables)
         refreshStats()
     }
     
@@ -523,30 +531,89 @@ public final class ScreenTimeTrackerService: ObservableObject {
     }
     
     // MARK: - 事件触发次数统计
+    /// 从任务中提取可拆分的清单子项名称；非多事项清单任务返回空数组
+    public static func checklistItemNames(for task: ScheduleTask) -> [String] {
+        switch task.action {
+        case .popupContent(let mode):
+            switch mode {
+            case .customChecklist(let items):
+                return items
+                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            case .textNotification(let msg):
+                let source = msg.isEmpty ? task.name : msg
+                guard let parsed = TextAlertChecklistParser.parse(source) else { return [] }
+                return parsed.items
+                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            case .todaySystemAgenda:
+                return []
+            }
+        default:
+            return []
+        }
+    }
+
+    private static func incrementTriggerRecord(
+        in record: inout DailyScreenTimeRecord,
+        key: UUID,
+        name: String,
+        triggerTypeTitle: String,
+        at now: Date
+    ) {
+        var event = record.eventTriggers[key] ?? EventTriggerRecord(
+            id: key,
+            taskName: name,
+            triggerTypeTitle: triggerTypeTitle,
+            count: 0,
+            lastTriggeredAt: now
+        )
+        event.count += 1
+        event.taskName = name
+        event.triggerTypeTitle = triggerTypeTitle
+        event.lastTriggeredAt = now
+        record.eventTriggers[key] = event
+    }
+
     @discardableResult
     public func recordEventTrigger(for task: ScheduleTask) -> UUID? {
         // 息屏、锁屏、系统休眠或临时免打扰期间绝不计入统计
         guard !isScreenOrSessionLocked && !AppPreferences.shared.isDndActive else { return nil }
         
         let now = Date()
-        var event = todayRecord.eventTriggers[task.id] ?? EventTriggerRecord(
-            id: task.id,
-            taskName: task.name,
-            triggerTypeTitle: task.trigger.displayTitle,
-            count: 0,
-            lastTriggeredAt: now
-        )
-        event.count += 1
-        event.taskName = task.name
-        event.triggerTypeTitle = task.trigger.displayTitle
-        event.lastTriggeredAt = now
-        todayRecord.eventTriggers[task.id] = event
+        let checklistNames = Self.checklistItemNames(for: task)
+        var itemIds: [UUID]? = nil
+
+        if checklistNames.isEmpty {
+            Self.incrementTriggerRecord(
+                in: &todayRecord,
+                key: task.id,
+                name: task.name,
+                triggerTypeTitle: task.trigger.displayTitle,
+                at: now
+            )
+        } else {
+            var keys: [UUID] = []
+            keys.reserveCapacity(checklistNames.count)
+            for itemName in checklistNames {
+                let itemKey = EventTriggerRecord.checklistItemKey(taskId: task.id, itemText: itemName)
+                keys.append(itemKey)
+                Self.incrementTriggerRecord(
+                    in: &todayRecord,
+                    key: itemKey,
+                    name: itemName,
+                    triggerTypeTitle: task.trigger.displayTitle,
+                    at: now
+                )
+            }
+            itemIds = keys
+        }
         
         // 记录单次流水日志（用于时间带展现已发生事件）
         let kindStr: String
         switch task.trigger {
         case .countdown: kindStr = "countdown"
-        case .daily: kindStr = "daily"
+        case .daily, .weekly: kindStr = "daily"
         case .interval: kindStr = "interval"
         case .once: kindStr = "once"
         }
@@ -556,7 +623,8 @@ public final class ScreenTimeTrackerService: ObservableObject {
             triggerTypeTitle: task.trigger.displayTitle,
             timestamp: now,
             kindString: kindStr,
-            actionDesc: task.action.summary
+            actionDesc: task.action.summary,
+            checklistItemIds: itemIds
         )
         if todayRecord.pastEventLogs == nil {
             todayRecord.pastEventLogs = []
@@ -570,34 +638,68 @@ public final class ScreenTimeTrackerService: ObservableObject {
         return logItem.id
     }
     
-    /// 将指定触发流水标记为「已忽略」（表示用户未执行），并同步累加对应任务的忽略次数
+    /// 将指定触发流水标记为「已忽略」（表示用户未执行），并同步累加对应任务或子项的忽略次数
     public func markEventLogIgnored(logId: UUID) {
-        if let idx = todayRecord.pastEventLogs?.firstIndex(where: { $0.id == logId }) {
-            guard !(todayRecord.pastEventLogs?[idx].effectiveIsIgnored ?? false) else { return }
-            todayRecord.pastEventLogs?[idx].isIgnored = true
-            if let taskId = todayRecord.pastEventLogs?[idx].taskId,
-               var ev = todayRecord.eventTriggers[taskId] {
+        updateLogRecord(logId: logId) { record, idx in
+            guard !(record.pastEventLogs?[idx].effectiveIsIgnored ?? false) else { return false }
+            record.pastEventLogs?[idx].isIgnored = true
+            if let itemIds = record.pastEventLogs?[idx].checklistItemIds, !itemIds.isEmpty {
+                for itemId in itemIds {
+                    if var ev = record.eventTriggers[itemId] {
+                        ev.ignoredCount = ev.effectiveIgnoredCount + 1
+                        record.eventTriggers[itemId] = ev
+                    }
+                }
+            } else if let taskId = record.pastEventLogs?[idx].taskId,
+                      var ev = record.eventTriggers[taskId] {
                 ev.ignoredCount = ev.effectiveIgnoredCount + 1
-                todayRecord.eventTriggers[taskId] = ev
+                record.eventTriggers[taskId] = ev
             }
+            return true
+        }
+    }
+
+    /// 针对多事项清单任务，按未勾选项分别累加忽略次数；若全部未勾选，同时标记流水日志为已忽略
+    public func markChecklistItemsIgnored(
+        logId: UUID,
+        taskId: UUID,
+        ignoredItemNames: [String],
+        markLogIgnored: Bool
+    ) {
+        guard !ignoredItemNames.isEmpty else { return }
+        updateLogRecord(logId: logId) { record, idx in
+            for itemName in ignoredItemNames {
+                let itemKey = EventTriggerRecord.checklistItemKey(taskId: taskId, itemText: itemName)
+                if var ev = record.eventTriggers[itemKey] {
+                    ev.ignoredCount = ev.effectiveIgnoredCount + 1
+                    record.eventTriggers[itemKey] = ev
+                }
+            }
+            if markLogIgnored {
+                record.pastEventLogs?[idx].isIgnored = true
+            }
+            return true
+        }
+    }
+
+    private func updateLogRecord(
+        logId: UUID,
+        mutate: (inout DailyScreenTimeRecord, Int) -> Bool
+    ) {
+        if let idx = todayRecord.pastEventLogs?.firstIndex(where: { $0.id == logId }) {
+            guard mutate(&todayRecord, idx) else { return }
             todaySortedEventTriggers = todayRecord.sortedEventTriggers
             refreshStats()
             saveTodayRecord(force: true)
             return
         }
-        
-        // 跨日兜底：若弹窗跨过零点才被点击忽略，尝试在昨日记录中定位并更新
+
+        // 跨日兜底：若弹窗跨过零点才被操作，尝试在昨日记录中定位并更新
         if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()) {
             let yesterdayStr = Self.dateFormatter.string(from: yesterday)
             if var record = loadRecord(for: yesterdayStr),
                let idx = record.pastEventLogs?.firstIndex(where: { $0.id == logId }) {
-                guard !(record.pastEventLogs?[idx].effectiveIsIgnored ?? false) else { return }
-                record.pastEventLogs?[idx].isIgnored = true
-                if let taskId = record.pastEventLogs?[idx].taskId,
-                   var ev = record.eventTriggers[taskId] {
-                    ev.ignoredCount = ev.effectiveIgnoredCount + 1
-                    record.eventTriggers[taskId] = ev
-                }
+                guard mutate(&record, idx) else { return }
                 let fileURL = recordFileURL(for: yesterdayStr)
                 if let data = try? JSONEncoder().encode(record) {
                     try? data.write(to: fileURL, options: .atomic)
@@ -611,7 +713,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     /// 能否向未来翻页（不可超过当前系统时间对应的周期）
     public var canGoNext: Bool {
         let now = Date()
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         switch selectedScope {
         case .day:
             return calendar.startOfDay(for: anchorDate) < calendar.startOfDay(for: now)
@@ -641,7 +743,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     
     /// 向过去翻一个周期
     public func goToPrevious() {
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         switch selectedScope {
         case .day:
             if let prev = calendar.date(byAdding: .day, value: -1, to: anchorDate) {
@@ -665,7 +767,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     /// 向后翻一个周期（若已经是当前周期则不操作）
     public func goToNext() {
         guard canGoNext else { return }
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         let now = Date()
         var nextDate: Date? = nil
         switch selectedScope {
@@ -696,7 +798,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     
     /// 当前周期的显示标题（纯粹无冗余，如 "11月24日"、"11月"、"2026年"）
     public var periodTitle: String {
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         let now = Date()
         
         switch selectedScope {
@@ -751,7 +853,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     public func calculateStats(for scope: TimeScope, anchor: Date? = nil) -> AggregatedScreenTimeStats {
         let targetAnchor = anchor ?? anchorDate
         let now = Date()
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         
         switch scope {
         case .day:
@@ -1105,7 +1207,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     /// 获取指定统计周期内的全部日期字符串（不超过今日）
     private func dateStrings(for scope: TimeScope, anchor: Date) -> [String] {
         let now = Date()
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         switch scope {
         case .day:
             return [Self.dateFormatter.string(from: anchor)]
@@ -1244,7 +1346,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
     }
     
     private func buildHeatmapData(weeks: Int, valueForRecord: (DailyScreenTimeRecord) -> Double) -> [HeatmapDayItem] {
-        let calendar = Calendar.current
+        let calendar = AppPreferences.shared.configuredCalendar
         let todayStart = calendar.startOfDay(for: Date())
         let clampedWeeks = max(1, weeks)
         

@@ -84,11 +84,28 @@ struct MainWindowView: View {
                         
                         // 4. 计划任务列表
                         if !regularPlannedTasks.isEmpty {
-                            SectionHeaderView(icon: "list.bullet.rectangle", title: "计划", count: regularPlannedTasks.count, accentColor: .secondary)
-                            LazyVStack(spacing: 8) {
-                                ForEach(regularPlannedTasks) { task in
-                                    taskCard(task, isSpotlight: false)
+                            PlannedTasksSectionView(
+                                tasks: regularPlannedTasks,
+                                onToggleEnabled: { scheduler.toggleTaskEnabled(id: $0.id) },
+                                onExecuteNow: { scheduler.executeAction(for: $0, isManualTest: true) },
+                                onEdit: { editingTask = $0 },
+                                onDelete: { scheduler.deleteTask(byId: $0.id) },
+                                onSyncToCalendar: { task in
+                                    if EventKitService.shared.exportToCalendar(task: task) {
+                                        showToast("已添加到日历")
+                                    } else {
+                                        showingCalendarSync = true
+                                    }
+                                },
+                                onSyncToReminders: { task in
+                                    if EventKitService.shared.exportToReminders(task: task) {
+                                        showToast("已添加到提醒事项")
+                                    } else {
+                                        showingCalendarSync = true
+                                    }
                                 }
+                            ) { task in
+                                taskCard(task, isSpotlight: false)
                             }
                         } else if activeCountdownTasks.isEmpty && scheduler.tasks.isEmpty {
                             emptyStateView
@@ -376,9 +393,13 @@ struct TaskCardView: View {
                 
                 if !actionBriefDescription.isEmpty {
                     HStack(spacing: 4) {
-                        Image(systemName: isActionAudioMissing ? "exclamationmark.triangle.fill" : actionIconName)
-                            .font(.system(size: 10))
-                            .foregroundColor(isActionAudioMissing ? .red : .secondary)
+                        if case .openURL(let urlString) = task.action {
+                            FaviconIconView(urlString: urlString, fallbackSystemName: actionIconName, size: 11, fallbackColor: .secondary)
+                        } else {
+                            Image(systemName: isActionAudioMissing ? "exclamationmark.triangle.fill" : actionIconName)
+                                .font(.system(size: 10))
+                                .foregroundColor(isActionAudioMissing ? .red : .secondary)
+                        }
                         Text(actionBriefDescription)
                             .font(.system(size: 11))
                             .foregroundColor(isActionAudioMissing ? .red : .secondary)
@@ -477,10 +498,16 @@ struct TaskCardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
                     if !actionBriefDescription.isEmpty || task.action == .none {
-                        Image(systemName: isActionAudioMissing ? "exclamationmark.triangle.fill" : actionIconName)
-                            .font(.system(size: 10.5))
-                            .foregroundColor(isActionAudioMissing ? .red : .secondary.opacity(0.75))
-                            .floatingTooltip(isActionAudioMissing ? "音频已丢失：\(actionBriefDescription)" : (actionBriefDescription.isEmpty ? "声音通知" : actionBriefDescription))
+                        Group {
+                            if case .openURL(let urlString) = task.action {
+                                FaviconIconView(urlString: urlString, fallbackSystemName: actionIconName, size: 12, fallbackColor: .secondary.opacity(0.75))
+                            } else {
+                                Image(systemName: isActionAudioMissing ? "exclamationmark.triangle.fill" : actionIconName)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(isActionAudioMissing ? .red : .secondary.opacity(0.75))
+                            }
+                        }
+                        .floatingTooltip(isActionAudioMissing ? "音频已丢失：\(actionBriefDescription)" : (actionBriefDescription.isEmpty ? "声音通知" : actionBriefDescription))
                     }
                     
                     Text(task.name)
@@ -635,7 +662,7 @@ struct TaskCardView: View {
         switch task.trigger {
         case .once: return "calendar"
         case .countdown: return "timer"
-        case .daily: return "clock"
+        case .daily, .weekly: return "clock"
         case .interval: return "repeat"
         }
     }
@@ -660,7 +687,7 @@ struct TaskCardView: View {
                 .foregroundColor(task.isEnabled ? .primary : .secondary.opacity(0.6))
                 .lineLimit(1)
                 
-        case .daily(let hour, let minute):
+        case .daily(let hour, let minute), .weekly(_, let hour, let minute):
             Text(String(format: "%02d:%02d", hour, minute))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
@@ -714,6 +741,9 @@ struct TaskCardView: View {
             let filename = name.isEmpty ? (path as NSString).lastPathComponent : name
             return filename
         case .openURL(let urlString):
+            if let title = task.urlTitle, !title.isEmpty {
+                return title
+            }
             let clean = urlString.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
             return clean
         }

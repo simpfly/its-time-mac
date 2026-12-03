@@ -20,9 +20,10 @@ public enum PopupContentMode: Codable, Equatable, Hashable {
 
 public enum TriggerType: Codable, Equatable, Hashable {
     case once(Date)
-    case countdown(totalSeconds: Int)       // 倒计时
-    case daily(hour: Int, minute: Int)      // 每日固定时刻
-    case interval(intervalSeconds: Int)    // 循环间隔
+    case countdown(totalSeconds: Int)                  // 倒计时
+    case daily(hour: Int, minute: Int)                 // 每日固定时刻
+    case weekly(weekdays: [Int], hour: Int, minute: Int) // 每周固定星期N与时刻 (1=周日...7=周六)
+    case interval(intervalSeconds: Int)                // 循环间隔
     
     public var displayTitle: String {
         switch self {
@@ -34,6 +35,8 @@ public enum TriggerType: Codable, Equatable, Hashable {
             return s == 0 ? "\(m) 分钟" : "\(m)分\(s)秒"
         case .daily(let hour, let minute):
             return String(format: "每天 %02d:%02d", hour, minute)
+        case .weekly(let weekdays, let hour, let minute):
+            return String(format: "%@ %02d:%02d", Self.formatWeekdays(weekdays), hour, minute)
         case .interval(let secs):
             if secs < 60 {
                 return "每 \(secs) 秒"
@@ -48,6 +51,105 @@ public enum TriggerType: Codable, Equatable, Hashable {
             }
             return "每 \(m)分\(s)秒"
         }
+    }
+    
+    /// 周一到周日全选常量 (Calendar weekday: 2=周一...7=周六, 1=周日)
+    public static let allWeekdays: [Int] = [2, 3, 4, 5, 6, 7, 1]
+
+    /// 将 Calendar weekday (1=周日...7=周六) 规范化为按周一到周日排序且去重的数组
+    public static func normalizedWeekdays(_ weekdays: [Int]) -> [Int] {
+        let valid = Set(weekdays.filter { (1...7).contains($0) })
+        return allWeekdays.filter { valid.contains($0) }
+    }
+
+    /// 根据是否重复与星期集合构造定时触发器（全选 7 天时映射为 .daily，部分星期映射为 .weekly，不重复映射为 .once）
+    public static func timedTrigger(
+        isRepeating: Bool,
+        weekdays: [Int],
+        hour: Int,
+        minute: Int,
+        fallbackOnceWeekdays: [Int]? = nil
+    ) -> TriggerType {
+        if isRepeating {
+            let normalized = normalizedWeekdays(weekdays)
+            let effective = normalized.isEmpty ? allWeekdays : normalized
+            if effective == allWeekdays {
+                return .daily(hour: hour, minute: minute)
+            }
+            return .weekly(weekdays: effective, hour: hour, minute: minute)
+        }
+        if let onceDays = fallbackOnceWeekdays, !onceDays.isEmpty {
+            let target = nextOccurrence(weekdays: onceDays, hour: hour, minute: minute)
+                ?? nextOccurrence(hour: hour, minute: minute)
+            return .once(target)
+        }
+        return .once(nextOccurrence(hour: hour, minute: minute))
+    }
+    
+    /// 获取星期几的中文简写（"一"..."日"）
+    public static func shortWeekdayName(for weekday: Int) -> String {
+        switch weekday {
+        case 1: return "日"
+        case 2: return "一"
+        case 3: return "二"
+        case 4: return "三"
+        case 5: return "四"
+        case 6: return "五"
+        case 7: return "六"
+        default: return ""
+        }
+    }
+    
+    /// 格式化星期列表为简洁中文描述，如 "每周一"、"每周一、三、五"、"每周工作日"、"每周末"
+    public static func formatWeekdays(_ weekdays: [Int]) -> String {
+        let sorted = normalizedWeekdays(weekdays)
+        guard !sorted.isEmpty else { return "每周" }
+        if sorted == [2, 3, 4, 5, 6, 7, 1] {
+            return "每天"
+        }
+        if sorted == [2, 3, 4, 5, 6] {
+            return "每周工作日"
+        }
+        if sorted == [7, 1] {
+            return "每周末"
+        }
+        let names = sorted.map { shortWeekdayName(for: $0) }
+        return "每周" + names.joined(separator: "、")
+    }
+    
+    /// 根据指定时分计算最近一次未来触发时间（今天未到则定为今天，已过则顺延至明天）
+    public static func nextOccurrence(hour: Int, minute: Int, from now: Date = Date(), calendar: Calendar = .current) -> Date {
+        var comps = calendar.dateComponents([.year, .month, .day], from: now)
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = 0
+        guard let todayTarget = calendar.date(from: comps) else {
+            return now
+        }
+        if todayTarget > now {
+            return todayTarget
+        }
+        return calendar.date(byAdding: .day, value: 1, to: todayTarget) ?? todayTarget
+    }
+    
+    /// 根据指定星期集合与时分计算最近一次未来触发时间
+    public static func nextOccurrence(weekdays: [Int], hour: Int, minute: Int, from now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        let validSet = Set(weekdays.filter { (1...7).contains($0) })
+        guard !validSet.isEmpty else { return nil }
+        let startOfToday = calendar.startOfDay(for: now)
+        for dayOffset in 0...7 {
+            guard let candidateDay = calendar.date(byAdding: .day, value: dayOffset, to: startOfToday) else { continue }
+            let weekday = calendar.component(.weekday, from: candidateDay)
+            guard validSet.contains(weekday) else { continue }
+            var comps = calendar.dateComponents([.year, .month, .day], from: candidateDay)
+            comps.hour = hour
+            comps.minute = minute
+            comps.second = 0
+            if let targetDate = calendar.date(from: comps), targetDate > now {
+                return targetDate
+            }
+        }
+        return nil
     }
 }
 
@@ -102,6 +204,8 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
     public var triggerCount: Int? = 0
     /// 是否在提醒触发时语音播报
     public var isVoiceAnnouncementEnabled: Bool? = false
+    /// 识别到的链接网页标题（仅 openURL 动作使用，可选向后兼容）
+    public var urlTitle: String? = nil
     
     public var effectiveTriggerCount: Int {
         triggerCount ?? 0
@@ -123,7 +227,8 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
         createdAt: Date = Date(),
         lastTriggeredAt: Date? = nil,
         triggerCount: Int? = 0,
-        isVoiceAnnouncementEnabled: Bool? = false
+        isVoiceAnnouncementEnabled: Bool? = false,
+        urlTitle: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -135,6 +240,7 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
         self.lastTriggeredAt = lastTriggeredAt
         self.triggerCount = triggerCount
         self.isVoiceAnnouncementEnabled = isVoiceAnnouncementEnabled
+        self.urlTitle = urlTitle
         
         if case .countdown(let totalSeconds) = trigger {
             self.countdownRemainingSeconds = totalSeconds
@@ -165,6 +271,9 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
             } else {
                 return calendar.date(byAdding: .day, value: 1, to: targetToday)
             }
+            
+        case .weekly(let weekdays, let hour, let minute):
+            return TriggerType.nextOccurrence(weekdays: weekdays, hour: hour, minute: minute, from: baseDate, calendar: calendar)
             
         case .interval(let intervalSeconds):
             let last = lastTriggeredAt ?? createdAt

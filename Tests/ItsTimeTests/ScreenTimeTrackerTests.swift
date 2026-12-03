@@ -471,4 +471,55 @@ final class ScreenTimeTrackerTests: XCTestCase {
         XCTAssertEqual(todayEventItem?.value ?? -1, 2, accuracy: 0.1)
         XCTAssertFalse(todayAppItem?.isFuture ?? true)
     }
+
+    @MainActor
+    func testChecklistEventSplitsBySubItemsAndTracksUncheckedAsIgnored() {
+        let tracker = ScreenTimeTrackerService.shared
+        tracker.clearTodayData()
+        tracker.goToToday()
+
+        let task = ScheduleTask(
+            name: "1. 喝水\n2. 远眺",
+            trigger: .interval(intervalSeconds: 1800),
+            action: .popupContent(mode: .textNotification(message: "1. 喝水\n2. 远眺"))
+        )
+
+        guard let logId1 = tracker.recordEventTrigger(for: task) else {
+            return XCTFail("Expected logId")
+        }
+        XCTAssertEqual(tracker.todayTotalEventTriggerCount, 2)
+        XCTAssertEqual(tracker.todaySortedEventTriggers.count, 2)
+
+        // 只勾选了「喝水」，未勾选「远眺」
+        tracker.markChecklistItemsIgnored(
+            logId: logId1,
+            taskId: task.id,
+            ignoredItemNames: ["远眺"],
+            markLogIgnored: false
+        )
+
+        let water = tracker.todaySortedEventTriggers.first(where: { $0.taskName == "喝水" })
+        let look = tracker.todaySortedEventTriggers.first(where: { $0.taskName == "远眺" })
+        XCTAssertEqual(water?.count, 1)
+        XCTAssertEqual(water?.effectiveDoneCount, 1)
+        XCTAssertEqual(water?.effectiveIgnoredCount, 0)
+        XCTAssertEqual(look?.count, 1)
+        XCTAssertEqual(look?.effectiveDoneCount, 0)
+        XCTAssertEqual(look?.effectiveIgnoredCount, 1)
+
+        // 第二次触发整条任务被忽略时，两个子项都应计为忽略
+        guard let logId2 = tracker.recordEventTrigger(for: task) else {
+            return XCTFail("Expected second logId")
+        }
+        tracker.markEventLogIgnored(logId: logId2)
+
+        let waterAfter = tracker.todaySortedEventTriggers.first(where: { $0.taskName == "喝水" })
+        let lookAfter = tracker.todaySortedEventTriggers.first(where: { $0.taskName == "远眺" })
+        XCTAssertEqual(waterAfter?.count, 2)
+        XCTAssertEqual(waterAfter?.effectiveDoneCount, 1)
+        XCTAssertEqual(waterAfter?.effectiveIgnoredCount, 1)
+        XCTAssertEqual(lookAfter?.count, 2)
+        XCTAssertEqual(lookAfter?.effectiveDoneCount, 0)
+        XCTAssertEqual(lookAfter?.effectiveIgnoredCount, 2)
+    }
 }
