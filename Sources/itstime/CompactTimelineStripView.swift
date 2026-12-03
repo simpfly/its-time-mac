@@ -144,7 +144,7 @@ public struct CompactTimelineStripView: View {
                 case .once: kind = .once
                 }
                 
-                let desc = task.action.summary
+                let desc = task.actionSummary
                 list.append(TimelineEventItem(
                     id: "task_\(task.id)",
                     name: task.name,

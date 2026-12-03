@@ -214,6 +214,14 @@ public struct ScheduleTask: Identifiable, Codable, Equatable {
     public var effectiveVoiceAnnouncementEnabled: Bool {
         isVoiceAnnouncementEnabled ?? false
     }
+
+    /// 动作摘要文本：对于 openURL 优先返回识别到的网页标题，否则回退到 ActionType.summary
+    public var actionSummary: String {
+        if case .openURL = action, let title = urlTitle, !title.isEmpty {
+            return title
+        }
+        return action.summary
+    }
     
     public var countdownRemainingSeconds: Int?
     

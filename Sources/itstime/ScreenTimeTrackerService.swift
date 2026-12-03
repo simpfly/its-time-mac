@@ -623,7 +623,7 @@ public final class ScreenTimeTrackerService: ObservableObject {
             triggerTypeTitle: task.trigger.displayTitle,
             timestamp: now,
             kindString: kindStr,
-            actionDesc: task.action.summary,
+            actionDesc: task.actionSummary,
             checklistItemIds: itemIds
         )
         if todayRecord.pastEventLogs == nil {
