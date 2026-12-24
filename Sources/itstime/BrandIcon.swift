@@ -4,7 +4,7 @@ import SwiftUI
 /// Shared monochrome brand mark. Template rendering follows menu bar appearance.
 enum BrandIcon {
     static let menuBar: NSImage = {
-        guard let url = Bundle.module.url(forResource: "MenuBarTemplate", withExtension: "png"),
+        guard let url = BrandResources.bundle?.url(forResource: "MenuBarTemplate", withExtension: "png"),
               let image = NSImage(contentsOf: url) else {
             assertionFailure("Missing menu bar brand asset")
             return NSImage(systemSymbolName: "timer", accessibilityDescription: "It's Time") ?? NSImage()

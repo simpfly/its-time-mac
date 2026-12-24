@@ -9,9 +9,15 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
     @Published private(set) var quickReminderRequest = 0
 
     private var statusItem: NSStatusItem!
-    private var popover: NSPopover!
+    private var mainPanel: MenuBarFloatingPanel!
     private var quickReminderPopover: NSPopover?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
+
+    private var isMainPanelShown: Bool {
+        mainPanel?.isVisible == true
+    }
     
     public var button: NSStatusBarButton? {
         statusItem?.button
@@ -30,18 +36,40 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
         button.action = #selector(handleStatusItemClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         
-        // 创建左键展开的主面板 Popover
-        let popover = NSPopover()
-        popover.contentSize = NSSize(width: 380, height: 540)
-        popover.behavior = .transient
-        popover.animates = false // 禁用动画防止弹窗产生微小位移抖动
-        popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: MenuBarView())
-        
-        // 隐藏顶部指示箭头（去除三角尖角），保持边缘平滑纯净
-        popover.setValue(true, forKeyPath: "shouldHideAnchor")
-        
-        self.popover = popover
+        // 创建左键展开的无边框透明悬浮面板（替代原生 NSPopover，消除厚重背板）
+        let panel = MenuBarFloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 540),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = false
+        panel.collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
+        panel.onRequestClose = { [weak self] in
+            self?.closePopover()
+        }
+
+        let hostingController = NSHostingController(rootView: MenuBarView())
+        hostingController.view.wantsLayer = true
+        hostingController.view.layer?.backgroundColor = NSColor.clear.cgColor
+        panel.contentViewController = hostingController
+        self.mainPanel = panel
+
+        // 应用失去焦点时自动收起面板（若正在展示 sheet 则保持）
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isMainPanelShown, self.mainPanel.attachedSheet == nil else { return }
+                self.closePopover()
+            }
+        }
         
         // 绑定状态变化监听，实时更新状态栏图标与文字
         bindUpdates()
@@ -91,9 +119,9 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
     private func updateStatusItemAppearance() {
         guard let button = statusItem?.button else { return }
         
-        // 当 Popover 正在展开展示时，保持 statusItem 布局与宽度绝对静止，
+        // 当面板正在展开展示时，保持 statusItem 布局与宽度绝对静止，
         // 严禁在展开期间变更 button 文本导致宽度伸缩，从而引起弹窗窗口横向位移/跳动！
-        if (popover != nil && popover.isShown) || quickReminderPopover?.isShown == true {
+        if isMainPanelShown || quickReminderPopover?.isShown == true {
             return
         }
         
@@ -182,17 +210,19 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
     /// 展开主面板展示
     public func openPopover() {
         quickReminderPopover?.performClose(nil)
-        guard let button = statusItem.button else { return }
-        if !popover.isShown {
+        guard let button = statusItem.button, let panel = mainPanel else { return }
+        if !panel.isVisible {
+            positionMainPanel(relativeTo: button)
             NSApplication.shared.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            panel.makeKeyAndOrderFront(nil)
+            installDismissMonitors()
         }
     }
     
     /// 所有新建提醒入口复用菜单栏中的快捷设置面板。
     public func openQuickReminder() {
         guard let button = statusItem?.button else { return }
-        if popover.isShown { popover.performClose(nil) }
+        if isMainPanelShown { closePopover() }
         if quickReminderPopover == nil {
             let panel = NSPopover()
             panel.behavior = .transient
@@ -214,35 +244,80 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
     /// 切换左键主面板展示
     public func togglePopover() {
         quickReminderPopover?.performClose(nil)
-        guard let button = statusItem.button else { return }
-        
-        if popover.isShown {
-            popover.performClose(nil)
+        if isMainPanelShown {
+            closePopover()
         } else {
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            openPopover()
         }
     }
     
     /// 关闭主面板
     public func closePopover() {
         quickReminderPopover?.performClose(nil)
-        if popover.isShown {
-            popover.performClose(nil)
+        removeDismissMonitors()
+        if let panel = mainPanel, panel.isVisible {
+            panel.makeFirstResponder(nil)
+            panel.orderOut(nil)
+            updateStatusItemAppearance()
         }
     }
     
     /// 弹出右键快捷菜单
     public func showContextMenu() {
-        quickReminderPopover?.performClose(nil)
-        if popover.isShown {
-            popover.performClose(nil)
-        }
+        closePopover()
         
         let menu = buildContextMenu()
         menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
+    }
+
+    private func positionMainPanel(relativeTo button: NSStatusBarButton) {
+        guard let panel = mainPanel,
+              let buttonWindow = button.window else { return }
+        let buttonRectInWindow = button.convert(button.bounds, to: nil)
+        let buttonRectOnScreen = buttonWindow.convertToScreen(buttonRectInWindow)
+
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(buttonRectOnScreen) }) ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelSize = panel.frame.size
+
+        var x = buttonRectOnScreen.midX - panelSize.width / 2
+        x = max(visibleFrame.minX + 8, min(x, visibleFrame.maxX - panelSize.width - 8))
+
+        let y = max(visibleFrame.minY + 8, buttonRectOnScreen.minY - panelSize.height - 6)
+        panel.setFrame(NSRect(x: x, y: y, width: panelSize.width, height: panelSize.height), display: true)
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isMainPanelShown, self.mainPanel.attachedSheet == nil else { return }
+                self.closePopover()
+            }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.isMainPanelShown, self.mainPanel.attachedSheet == nil else { return event }
+            let targetWindow = event.window
+            let isInsideMainPanel = targetWindow == self.mainPanel || targetWindow?.parent == self.mainPanel
+            let isStatusButtonWindow = targetWindow == self.statusItem.button?.window
+            if !isInsideMainPanel && !isStatusButtonWindow {
+                self.closePopover()
+            }
+            return event
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
     }
     
     // MARK: - NSMenuDelegate
@@ -443,6 +518,22 @@ public final class StatusItemManager: NSObject, NSMenuDelegate, ObservableObject
     }
 }
 
+// MARK: - 自定义无边框透明悬浮面板（可聚焦输入，支持 Esc 关闭）
+private final class MenuBarFloatingPanel: NSPanel {
+    var onRequestClose: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard attachedSheet == nil else {
+            super.cancelOperation(sender)
+            return
+        }
+        onRequestClose?()
+    }
+}
+
 // MARK: - NSPopoverDelegate
 extension StatusItemManager: NSPopoverDelegate {
     public func popoverWillClose(_ notification: Notification) {
@@ -450,7 +541,6 @@ extension StatusItemManager: NSPopoverDelegate {
         if let closedPopover = notification.object as? NSPopover {
             closedPopover.contentViewController?.view.window?.makeFirstResponder(nil)
         } else {
-            popover?.contentViewController?.view.window?.makeFirstResponder(nil)
             quickReminderPopover?.contentViewController?.view.window?.makeFirstResponder(nil)
         }
     }

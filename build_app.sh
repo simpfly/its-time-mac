@@ -84,10 +84,16 @@ cat <<EOF > "${CONTENTS_DIR}/Info.plist"
 </plist>
 EOF
 
+# Seal the complete app, replacing the executable's linker-only signature.
+# Ad-hoc signing ensures bundle integrity; it is not Apple notarization.
+echo "🔏 正在签名并校验应用..."
+codesign --force --sign - "${BUNDLE_NAME}"
+codesign --verify --deep --strict --verbose=2 "${BUNDLE_NAME}"
+
 echo "✅ 打包完成: ${SCRIPT_DIR}/${BUNDLE_NAME}"
 
 # 生成发布与原地更新专用的轻量压缩包 (保留全部 macOS 资源分支、权限与签名)
-UPDATE_ZIP="ItsTime-update.zip"
+UPDATE_ZIP="ItsTime.zip"
 echo "🗜️ 正在生成发布与自动更新包 ${UPDATE_ZIP}..."
 ditto -c -k --sequesterRsrc --keepParent "${BUNDLE_NAME}" "${UPDATE_ZIP}"
 echo "📦 更新包已生成: ${SCRIPT_DIR}/${UPDATE_ZIP}"

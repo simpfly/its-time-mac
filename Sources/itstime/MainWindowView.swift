@@ -47,8 +47,8 @@ struct MainWindowView: View {
     
     var body: some View {
         ZStack(alignment: .top) {
-            // 原生清亮毛玻璃背景（避免 underWindowBackground 沉闷发灰）
-            GlassBackgroundView(material: .popover, blendingMode: .behindWindow)
+            // 高透玻璃背景（hudWindow 低雾度毛玻璃 + 轻量通透 Tint）
+            TranslucentGlassBackground()
                 .ignoresSafeArea()
             
             if currentPage == .screenTime {
@@ -127,9 +127,7 @@ struct MainWindowView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.regularMaterial)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                .glassPanel(cornerRadius: 20)
                 .shadow(radius: 8)
                 .padding(.top, 12)
                 .transition(.opacity)
@@ -170,9 +168,9 @@ struct MainWindowView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.primary)
                     .frame(width: 28, height: 28)
-                    .background(.ultraThinMaterial)
+                    .background(Color.primary.opacity(0.08))
                     .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
