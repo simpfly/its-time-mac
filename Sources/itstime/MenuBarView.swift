@@ -133,15 +133,14 @@ struct MenuBarView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.regularMaterial)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                .glassPanel(cornerRadius: 20)
                 .shadow(radius: 6)
                 .padding(.top, 10)
                 .transition(.opacity)
             }
         }
         .frame(width: 380, height: 540)
+        .translucentGlassContainer(cornerRadius: 16)
         .animation(nil, value: currentPage)
         .onChange(of: currentPage) { _ in
             NSApp.keyWindow?.makeFirstResponder(nil)

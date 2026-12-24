@@ -76,6 +76,19 @@
 
 ## 安装与运行
 
+### 下载后无法打开
+
+将解压后的 `It's Time.app` 放入「应用程序」。如果 macOS 提示“已损坏”，且确认安装包来自本项目，可在终端运行：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/It's Time.app"
+open "/Applications/It's Time.app"
+```
+
+路径需要与实际安装位置一致。如果仍然无法打开，请使用修复后的安装包或按下方步骤重新构建。旧包存在应用签名不完整和资源查找路径错误，清除隔离属性无法修复这两个问题。
+
+构建脚本现在会在打包完成后进行本地签名并校验完整性，但该签名不是 Apple Developer ID 签名或公证。脚本默认只构建当前 Mac 的处理器架构；Apple Silicon 构建不能在 Intel Mac 上运行。
+
 ### 构建独立应用
 
 ```bash

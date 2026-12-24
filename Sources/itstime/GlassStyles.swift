@@ -32,6 +32,34 @@ public struct GlassBackgroundView: NSViewRepresentable {
     }
 }
 
+// MARK: - 高透玻璃容器背景（可控透明度的原生毛玻璃 + 轻量 Tint，确保浅/深色下都能明显透出背景）
+public struct TranslucentGlassBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        ZStack {
+            GlassBackgroundView(
+                material: .hudWindow,
+                blendingMode: .behindWindow,
+                state: .active
+            )
+            .opacity(isDark ? 0.90 : 0.85)
+
+            // 极轻通透 Tint：主要由原生毛玻璃承担模糊与透光，避免纯色遮罩冲淡磨砂感
+            LinearGradient(
+                colors: isDark
+                    ? [Color.black.opacity(0.12), Color.black.opacity(0.18)]
+                    : [Color.white.opacity(0.10), Color.white.opacity(0.04)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
 // MARK: - SwiftUI 原生 Glass 修饰符（通透磨砂 + 顶部高光折光 + 柔和景深）
 public struct GlassCardModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
@@ -45,23 +73,23 @@ public struct GlassCardModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let isDark = colorScheme == .dark
         let tintColor: Color = isSpotlight
-            ? (isPaused ? Color.orange.opacity(isDark ? 0.12 : 0.06) : Color.accentColor.opacity(isDark ? 0.10 : 0.045))
+            ? (isPaused ? Color.orange.opacity(isDark ? 0.14 : 0.06) : Color.accentColor.opacity(isDark ? 0.12 : 0.045))
             : Color.clear
         
-        // 外层容器已提供原生毛玻璃模糊，卡片自身不再嵌套 Material 以避免多层发灰，
-        // 改用纯净半透明高光渐变，呈现清澈通透的玻璃质感。
+        // 外层容器已提供原生毛玻璃模糊，卡片自身不再嵌套 Material 以避免多层发灰；
+        // 深色模式采用微暗透明底 + 顶部微弱高光，浅色模式采用清澈半透明亮白渐变。
         let topSheen = isDark
-            ? Color.white.opacity(isHovered ? 0.14 : 0.10)
-            : Color.white.opacity(isHovered ? 0.82 : (isEnabled ? 0.72 : 0.48))
+            ? Color.white.opacity(isHovered ? 0.09 : (isEnabled ? 0.05 : 0.025))
+            : Color.white.opacity(isHovered ? 0.52 : (isEnabled ? 0.42 : 0.24))
         let bottomSheen = isDark
-            ? Color.white.opacity(isHovered ? 0.07 : 0.045)
-            : Color.white.opacity(isHovered ? 0.62 : (isEnabled ? 0.50 : 0.34))
+            ? Color.black.opacity(0.08)
+            : Color.white.opacity(isHovered ? 0.34 : (isEnabled ? 0.24 : 0.12))
         
         let topBorder = isDark
-            ? Color.white.opacity(isHovered ? 0.28 : (isEnabled ? 0.20 : 0.10))
+            ? Color.white.opacity(isHovered ? 0.24 : (isEnabled ? 0.15 : 0.08))
             : Color.white.opacity(isHovered ? 0.95 : (isEnabled ? 0.88 : 0.55))
         let bottomBorder = isDark
-            ? Color.white.opacity(0.05)
+            ? Color.white.opacity(0.035)
             : Color.black.opacity(isEnabled ? 0.06 : 0.03)
         
         content
@@ -76,17 +104,17 @@ public struct GlassCardModifier: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
+                    .strokeBorder(
                         LinearGradient(
                             colors: [topBorder, bottomBorder],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.9
+                        lineWidth: 0.85
                     )
             )
             .shadow(
-                color: Color.black.opacity(isDark ? (isSpotlight ? 0.26 : 0.16) : (isSpotlight ? 0.06 : 0.035)),
+                color: Color.black.opacity(isDark ? (isSpotlight ? 0.28 : 0.18) : (isSpotlight ? 0.06 : 0.035)),
                 radius: isSpotlight ? 10 : (isHovered ? 7 : 4),
                 x: 0,
                 y: isSpotlight ? 4 : (isHovered ? 3 : 1.5)
@@ -105,13 +133,12 @@ public extension View {
     }
     
     func glassPanel(cornerRadius: CGFloat = 10) -> some View {
-        self
-            .background(.thinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-            )
+        self.modifier(TranslucentSubPanelModifier(cornerRadius: cornerRadius))
+    }
+
+    /// 悬浮玻璃面板外框（用于无边框 NSPanel：高透玻璃底 + 连续圆角 + 1px 渐变高光内描边）
+    func translucentGlassContainer(cornerRadius: CGFloat = 16) -> some View {
+        self.modifier(TranslucentGlassContainerModifier(cornerRadius: cornerRadius))
     }
     
     /// 统一桌面提醒浮窗 HUD 容器规范（毛玻璃材质、渐变描边、柔和投影）
@@ -270,5 +297,63 @@ private struct FloatingTooltipModifier: ViewModifier {
             .onDisappear {
                 FloatingTooltipController.shared.hide(id: tooltipId)
             }
+    }
+}
+
+private struct TranslucentSubPanelModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
+        content
+            .background(
+                LinearGradient(
+                    colors: isDark
+                        ? [Color.white.opacity(0.06), Color.black.opacity(0.08)]
+                        : [Color.white.opacity(0.38), Color.white.opacity(0.22)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isDark
+                                ? [Color.white.opacity(0.16), Color.white.opacity(0.04)]
+                                : [Color.white.opacity(0.85), Color.black.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
+    }
+}
+
+private struct TranslucentGlassContainerModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
+        content
+            .background(TranslucentGlassBackground())
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isDark
+                                ? [Color.white.opacity(0.28), Color.white.opacity(0.10), Color.white.opacity(0.04)]
+                                : [Color.white.opacity(0.92), Color.white.opacity(0.45), Color.black.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
+            )
     }
 }

@@ -6,7 +6,7 @@ struct AboutView: View {
     @State private var starCount: Int?
     @State private var isStarHovered = false
     private static let githubIcon: NSImage = {
-        guard let url = Bundle.module.url(forResource: "GitHubMark", withExtension: "png"),
+        guard let url = BrandResources.bundle?.url(forResource: "GitHubMark", withExtension: "png"),
               let image = NSImage(contentsOf: url) else { return NSImage() }
         return image
     }()
